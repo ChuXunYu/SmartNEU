@@ -1,0 +1,60 @@
+name: SmartNEU CI
+
+on:
+  push:
+    branches: [ main, "fix/**", "feat/**" ]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  pull_request:
+    branches: [ main ]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-and-js:
+    name: Web UI Sync & JS Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Verify neu-lite/web and neu-lite-android/assets are in sync
+        run: python3 scripts/check_web_sync.py
+      - name: Run JS diff tests
+        run: node neu-lite/tests/diff.test.js
+
+  python-desktop:
+    name: Python ${{ matrix.python-version }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+        python-version: [ "3.11", "3.12" ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: neu-lite/requirements.txt
+      - name: Install desktop dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r neu-lite/requirements.txt
+      - name: Syntax check
+        run: python -m compileall -q neu-lite/neulite neu-lite/tests neu-lite/run.py
+      - name: Run offline selftest
+        working-directory: neu-lite
+        run: python run.py selftest
+      - name: Run Python unit tests
+        working-directory: neu-lite
+        run: python -m unittest discover -s tests -v

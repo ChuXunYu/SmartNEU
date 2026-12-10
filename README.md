@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/ChuXunYu/SmartNEU/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ChuXunYu/SmartNEU/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="Android" src="https://img.shields.io/badge/Android-7.0%2B-3ddc84.svg">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.11%2B-3776ab.svg">
@@ -147,6 +148,9 @@ python -m unittest discover -s tests -v
 
 # 刷新差异计算与卡片渲染（Node，无需依赖）
 node tests/diff.test.js
+
+# 校验桌面端与 Android 端 Web UI 静态资源是否同步
+python scripts/check_web_sync.py
 ```
 
 ## 发布
@@ -192,7 +196,7 @@ SmartNEU/
 │  ├─ test/                     # 桌面协议自测
 │  ├─ build.ps1                 # 无 Gradle 的 APK 构建脚本
 │  └─ README.md
-├─ scripts/release.ps1          # Forgejo 发布脚本
+├─ scripts/                     # 发布脚本、Web UI 同步校验与 CI 同步脚本
 ├─ docs/                        # 架构、开发、故障排查、隐私
 ├─ .github/ .gitea/             # Issue / PR 模板
 ├─ icon.jpg                     # 应用图标源图
