@@ -58,11 +58,14 @@ if (-not (Test-Path $ks)) {
 }
 
 Write-Host '== sign =='
+$signedTmp = Join-Path $build 'signed.apk'
 $out = Join-Path $root '日在NEU.apk'
 if (Test-Path $out) { Remove-Item $out -Force }
 & (Join-Path $bt 'apksigner.bat') sign --ks $ks --ks-key-alias neulite `
-    --ks-pass pass:android --key-pass pass:android --out $out (Join-Path $build 'aligned.apk')
+    --ks-pass pass:android --key-pass pass:android --out $signedTmp (Join-Path $build 'aligned.apk')
 if ($LASTEXITCODE -ne 0) { throw 'apksigner failed' }
 
-& (Join-Path $bt 'apksigner.bat') verify --print-certs $out | Select-Object -First 6
-Write-Host ("APK: {0} ({1:N1} KB)" -f $out, ((Get-Item $out).Length / 1KB))
+& (Join-Path $bt 'apksigner.bat') verify --print-certs $signedTmp | Select-Object -First 6
+if ($LASTEXITCODE -ne 0) { throw 'apksigner verify failed' }
+Move-Item -LiteralPath $signedTmp -Destination $out -Force
+Write-Host ("APK: {0} ({1:N1} KB)" -f $out, ((Get-Item -LiteralPath $out).Length / 1KB))
