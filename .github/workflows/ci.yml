@@ -58,3 +58,24 @@ jobs:
       - name: Run Python unit tests
         working-directory: neu-lite
         run: python -m unittest discover -s tests -v
+
+  android-apk:
+    name: Android APK Build (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build and verify APK (ephemeral CI keystore)
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\ci-build-apk.ps1
+      - name: Upload CI APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RizaiNEU-ci-apk
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
+          retention-days: 14
