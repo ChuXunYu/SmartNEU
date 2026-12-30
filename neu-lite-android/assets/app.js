@@ -7,6 +7,10 @@ const state = {
   weekStart: null,
   selectedDay: null,
   schedule: null,
+  terms: [],
+  currentTerm: "",
+  selectedTerm: "",
+  byTerm: {},
   tab: "schedule",
   mailDetails: {},
   mailPrefetching: new Set(),
@@ -99,7 +103,11 @@ async function nativeApi(path, opts = {}) {
     case "/api/session": return nativeCall("session");
     case "/api/check": return nativeCallAsync("check");
     case "/api/overview": return nativeCallAsync("overview", { probe: params.get("probe") === "1" });
-    case "/api/schedule": return nativeCallAsync("schedule", { start: params.get("start") || "" });
+    case "/api/schedule": return nativeCallAsync("schedule", {
+      start: params.get("start") || "",
+      term: params.get("term") || "",
+      week: params.get("week") ? Number(params.get("week")) : 0,
+    });
     case "/api/net": return nativeCallAsync("net");
     case "/api/ipgw": return nativeCallAsync("ipgw");
     case "/api/card": return nativeCallAsync("card");
@@ -238,6 +246,7 @@ function setUpdated(ts) {
 
 function renderAll(d) {
   state.data = d;
+  syncTermState(d.schedule);
   renderHeader(d);
   renderSchedule(d.schedule);
   renderExams(d.exams);
@@ -248,13 +257,132 @@ function renderAll(d) {
   if (d.session?.imei) $("#imei").textContent = `设备 ${d.session.imei}`;
 }
 
+function syncTermState(schedule) {
+  if (!schedule || schedule.error) return;
+  const cur = schedule.current_term || (schedule.is_current_term !== false ? (schedule.term || "") : "");
+  if (cur) state.currentTerm = cur;
+  const byTerm = {};
+  if (schedule.by_term && typeof schedule.by_term === "object") {
+    Object.keys(schedule.by_term).forEach((code) => {
+      const entry = schedule.by_term[code];
+      if (entry && typeof entry === "object") byTerm[code] = entry;
+    });
+  }
+  const activeCode = schedule.term || state.currentTerm || "";
+  if (activeCode && Array.isArray(schedule.courses)) {
+    byTerm[activeCode] = Object.assign({}, byTerm[activeCode] || {}, {
+      term: activeCode,
+      term_name: schedule.term_name || (byTerm[activeCode] && byTerm[activeCode].term_name) || activeCode,
+      courses: schedule.courses,
+    });
+  }
+  state.byTerm = Object.assign({}, state.byTerm || {}, byTerm);
+  if (Array.isArray(schedule.terms) && schedule.terms.length) {
+    state.terms = schedule.terms;
+  } else if (activeCode && !state.terms.length) {
+    state.terms = [{ code: activeCode, name: schedule.term_name || activeCode, current: true }];
+  }
+  if (!state.selectedTerm) state.selectedTerm = state.currentTerm || activeCode;
+}
+
+function termInfo(code) {
+  const found = (state.terms || []).find((t) => t.code === code);
+  if (found) return found;
+  const cached = state.byTerm && state.byTerm[code];
+  if (cached) return { code, name: cached.term_name || code, current: code === state.currentTerm };
+  return { code, name: code, current: code === state.currentTerm };
+}
+
+function isViewingCurrentTerm(schedule) {
+  const s = schedule || state.schedule;
+  if (!s) return true;
+  if (typeof s.is_current_term === "boolean") return s.is_current_term;
+  if (state.currentTerm && s.term) return s.term === state.currentTerm;
+  return true;
+}
+
+function renderTermBar(schedule) {
+  const btn = $("#termSelect");
+  const txt = $("#termSelectText");
+  const badge = $("#termSelectBadge");
+  const meta = $("#termMeta");
+  if (!btn || !txt || !meta) return;
+  const list = (state.terms || []).slice();
+  const active = (schedule && schedule.term) || state.selectedTerm || state.currentTerm || "";
+  if (active && !list.some((t) => t.code === active)) {
+    list.unshift({ code: active, name: (schedule && schedule.term_name) || active, current: active === state.currentTerm });
+  }
+  const count = (schedule && Array.isArray(schedule.courses)) ? schedule.courses.length : 0;
+  meta.textContent = count ? `${count} 门课` : (list.length ? "暂无课程" : "");
+  if (!list.length) {
+    btn.classList.add("hidden");
+    return;
+  }
+  btn.classList.remove("hidden");
+  const curObj = list.find((t) => t.code === active) || list[0];
+  txt.textContent = (curObj && (curObj.name || curObj.code)) || active || "当前学期";
+  if (badge) badge.classList.toggle("hidden", !(curObj && curObj.current));
+}
+
+function closeTermSheet() {
+  const m = $("#termMask");
+  if (m) m.classList.add("hidden");
+}
+
+function openTermSheet() {
+  if (termBusy) return;
+  const listEl = $("#termList");
+  const mask = $("#termMask");
+  if (!listEl || !mask) return;
+  const active = state.selectedTerm || (state.schedule && state.schedule.term) || state.currentTerm || "";
+  const list = (state.terms || []).slice();
+  if (active && !list.some((t) => t.code === active)) {
+    list.unshift({ code: active, name: (state.schedule && state.schedule.term_name) || active, current: active === state.currentTerm });
+  }
+  if (!list.length) return;
+  listEl.innerHTML = list.map((t) => {
+    const cached = state.byTerm && state.byTerm[t.code];
+    const count = cached && Array.isArray(cached.courses)
+      ? (cached.courses.length ? `${cached.courses.length} 门课` : "暂无课程")
+      : "点击拉取";
+    const badge = t.current ? `<em class="exportbadge">当前</em>` : "";
+    const on = t.code === active;
+    return `<button class="exportitem${on ? " on" : ""}" data-term="${esc(t.code)}" type="button">
+      <span class="exportname"><b>${esc(t.name || t.code)}</b>${badge}<small>${esc(t.code)} · ${esc(count)}</small></span>
+      <i class="exportmark">${on ? "✓" : ""}</i>
+    </button>`;
+  }).join("");
+  $$("#termList .exportitem").forEach((btn) => btn.addEventListener("click", () => {
+    const code = btn.dataset.term || "";
+    closeTermSheet();
+    if (code && code !== active) switchTerm(code);
+  }));
+  mask.classList.remove("hidden");
+  const activeEl = listEl.querySelector(".exportitem.on");
+  if (activeEl) requestAnimationFrame(() => activeEl.scrollIntoView({ block: "nearest" }));
+}
+
+function currentTermCourses(data) {
+  if (!data || !data.schedule) return null;
+  const s = data.schedule;
+  const cur = s.current_term || state.currentTerm;
+  if (cur && s.by_term && s.by_term[cur] && Array.isArray(s.by_term[cur].courses)) {
+    return s.by_term[cur].courses;
+  }
+  return Array.isArray(s.courses) ? s.courses : null;
+}
+
 /** 对比刷新前后的课表与成绩；没有变化或缺少旧数据时返回 null。 */
 function buildDataDiff(prev, next) {
   const D = window.NEUDiff;
   if (!D || !prev || !next) return null;
   const out = {};
   if (prev.schedule && next.schedule) {
-    out.schedule = D.schedule(prev.schedule.courses, next.schedule.courses);
+    const prevCourses = currentTermCourses(prev);
+    const nextCourses = currentTermCourses(next);
+    if (prevCourses && nextCourses) {
+      out.schedule = D.schedule(prevCourses, nextCourses);
+    }
   }
   if (prev.grades && next.grades) {
     out.grades = D.grades(prev.grades, next.grades);
@@ -606,28 +734,61 @@ function renderSchedule(schedule) {
     $("#dayStrip").innerHTML = "";
     $("#timeline").innerHTML = `<div class="empty">${esc(schedule?.error || "暂无课表")}</div>`;
     $("#examUpNext").classList.add("hidden");
+    renderTermBar(schedule);
     return;
   }
   state.schedule = schedule;
+  if (schedule.term) state.selectedTerm = schedule.term;
+  renderTermBar(schedule);
   const start = new Date((schedule.start || ymd(sundayOf(new Date()))) + "T00:00:00");
   state.weekStart = start;
-  $("#weekTitle").textContent = schedule.week ? `第 ${schedule.week} 周` : "课程表";
-  $("#weekRange").textContent = `${schedule.start?.slice(5)} ~ ${schedule.end?.slice(5)}`;
+  const isCur = isViewingCurrentTerm(schedule);
+  const weekNo = Number(schedule.week || 0);
+  const curWeek = Number(schedule.current_week || 0);
+  $("#weekTitle").textContent = weekNo ? `第 ${weekNo} 周` : "课程表";
+  const rangeEl = $("#weekRange");
+  if (rangeEl) {
+    if (isCur && schedule.start && schedule.end) {
+      rangeEl.textContent = `${schedule.start.slice(5)} ~ ${schedule.end.slice(5)}`;
+      rangeEl.classList.remove("hidden");
+    } else {
+      rangeEl.textContent = "";
+      rangeEl.classList.add("hidden");
+    }
+  }
+  const homeBtn = $("#btnThisWeek");
+  if (homeBtn) {
+    if (!isCur) {
+      homeBtn.textContent = "回到本学期";
+      homeBtn.classList.remove("hidden");
+    } else if (curWeek && weekNo && weekNo !== curWeek) {
+      homeBtn.textContent = "回到本周";
+      homeBtn.classList.remove("hidden");
+    } else {
+      homeBtn.classList.add("hidden");
+    }
+  }
 
   const today = ymd(new Date());
   const days = [];
   for (let i = 0; i < 7; i++) {
     const d = new Date(start.getTime() + i * 86400000);
     const date = ymd(d);
-    days.push({ date, label: WEEK_NAMES[i], dayNum: d.getDate(), examCount: examsForDate(date).length });
+    days.push({
+      date,
+      label: WEEK_NAMES[i],
+      dayNum: isCur ? d.getDate() : WEEK_NAMES[i].replace("周", ""),
+      examCount: isCur ? examsForDate(date).length : 0,
+      isCurrentTerm: isCur,
+    });
   }
   if (state.selectedDay == null) {
-    const todayIndex = days.findIndex((x) => x.date === today);
+    const todayIndex = isCur ? days.findIndex((x) => x.date === today) : -1;
     state.selectedDay = todayIndex >= 0 ? todayIndex : 0;
   }
 
   $("#dayStrip").innerHTML = days.map((d, i) => `
-    <button class="day ${i === state.selectedDay ? "active" : ""} ${d.date === today ? "today" : ""} ${d.examCount ? "has-exam" : ""}" data-i="${i}">
+    <button class="day ${i === state.selectedDay ? "active" : ""} ${isCur && d.date === today ? "today" : ""} ${d.examCount ? "has-exam" : ""}" data-i="${i}">
       <b>${d.dayNum}</b><span>${d.label}${d.examCount ? '<i class="dexam"></i>' : ""}</span>
     </button>`).join("");
   $$("#dayStrip .day").forEach((b) => b.addEventListener("click", () => {
@@ -641,7 +802,8 @@ function renderSchedule(schedule) {
     $("#dayTitle").parentElement.classList.remove("hidden");
     renderTimeline(days[state.selectedDay]);
   }
-  renderExamUpNext();
+  if (isCur) renderExamUpNext();
+  else $("#examUpNext").classList.add("hidden");
 }
 
 const WEEK_ORDER = [0, 1, 2, 3, 4, 5, 6]; // 沿用现有周日为首日，日期与后端周区间一致
@@ -649,6 +811,21 @@ const PERIOD_COUNT = 12;
 const MAX_PERIODS = 14;
 const PERIOD_START = ["08:00", "08:55", "10:00", "10:55", "13:30", "14:25",
   "15:30", "16:25", "18:30", "19:25", "20:20", "21:15"];
+const PERIOD_END = ["08:45", "09:40", "10:45", "11:40", "14:15", "15:10",
+  "16:15", "17:10", "19:15", "20:10", "21:05", "22:00"];
+
+function validClock(t) {
+  const s = String(t || "").trim();
+  return /^\d{2}:\d{2}$/.test(s) && s !== "00:00" ? s : "";
+}
+
+function courseTimeRange(c) {
+  const bs = Number((c && c.begin_section) || 0);
+  const es = Number((c && c.end_section) || bs || 0);
+  const t1 = validClock(c && c.begin) || (bs >= 1 && bs <= PERIOD_START.length ? PERIOD_START[bs - 1] : "08:00");
+  const t2 = validClock(c && c.end) || (es >= 1 && es <= PERIOD_END.length ? PERIOD_END[es - 1] : t1);
+  return { t1, t2 };
+}
 
 function sectionFromClock(hm) {
   const m = String(hm || "").match(/(\d{1,2}):(\d{2})/);
@@ -697,6 +874,8 @@ function courseColor(e) {
   return color;
 }
 
+let lastTimetableRowH = 40;
+
 function fitTimetable(rows) {
   const grids = $$("#timeline .timetable");
   const tab = $(".tabbar");
@@ -707,6 +886,7 @@ function fitTimetable(rows) {
   if (available < 120) return;
   const header = 42;
   const height = Math.max(28, Math.min(46, Math.floor((available - header) / rows)));
+  lastTimetableRowH = height;
   grids.forEach((grid) => { grid.style.gridTemplateRows = `${header}px repeat(${rows}, ${height}px)`; });
 }
 
@@ -719,30 +899,22 @@ function weekHtmlFor(days, schedule) {
   const periodCount = events.length
     ? Math.min(MAX_PERIODS, Math.max(PERIOD_COUNT, ...usedEnds))
     : PERIOD_COUNT;
-  // 有真实课程时，行时间完全按接口返回的上课/下课时间；没有课程时才用默认节次时间占位。
+  // 先放上课时间（过滤无效 00:00）；同一节有多门课时取最早的上课时间。
   const defaultTimes = Array.from({ length: periodCount }, (_, i) => PERIOD_START[i] || "");
-  const slotTimes = events.length ? Array(periodCount).fill("") : defaultTimes;
-  // 先放上课时间；同一节有多门课时取最早的上课时间。
+  const slotTimes = defaultTimes.slice();
   events.forEach((e) => {
     const b = sectionBounds(e);
-    const t1 = (e.start || "").slice(11, 16);
-    if (t1 && b.start >= 1 && b.start <= slotTimes.length && (!slotTimes[b.start - 1] || t1 < slotTimes[b.start - 1])) {
+    const t1 = validClock((e.start || "").slice(11, 16));
+    if (t1 && b.start >= 1 && b.start <= slotTimes.length) {
       slotTimes[b.start - 1] = t1;
     }
   });
-  // 只有该节没有上课时间的课程时，才用下课时间补空行。
-  events.forEach((e) => {
-    const b = sectionBounds(e);
-    const t2 = (e.end || "").slice(11, 16);
-    if (t2 && b.end >= 1 && b.end <= slotTimes.length && !slotTimes[b.end - 1]) {
-      slotTimes[b.end - 1] = t2;
-    }
-  });
 
+  const isCur = isViewingCurrentTerm(schedule);
   const head = weekDays.map((d, i) => `
-    <button class="tg-day ${d.date === today ? "today" : ""}"
+    <button class="tg-day ${isCur && d.date === today ? "today" : ""}"
       style="grid-column:${i + 2};grid-row:1" data-date="${d.date}" type="button">
-      <b>${d.label}</b><span>${d.date.slice(5).replace("-", ".")}</span>
+      <b>${d.label}</b>${isCur ? `<span>${d.date.slice(5).replace("-", ".")}</span>` : ""}
     </button>`).join("");
 
   const slots = Array.from({ length: periodCount }, (_, i) => `
@@ -752,25 +924,26 @@ function weekHtmlFor(days, schedule) {
 
   const cells = weekDays.map((d, i) =>
     Array.from({ length: periodCount }, (_, r) => `
-      <div class="tg-cell ${d.date === today ? "today" : ""}" style="grid-column:${i + 2};grid-row:${r + 2}"></div>`
+      <div class="tg-cell ${isCur && d.date === today ? "today" : ""}" style="grid-column:${i + 2};grid-row:${r + 2}"></div>`
     ).join("")).join("");
 
   const cards = [];
+  const cardEvents = [];
   weekDays.forEach((d, di) => {
     const list = [];
     events.filter((e) => (e.start || "").slice(0, 10) === d.date).forEach((e) => {
       const b = sectionBounds(e);
-      const t1 = (e.start || "").slice(11, 16);
-      const t2 = (e.end || "").slice(11, 16);
+      const t1 = validClock((e.start || "").slice(11, 16)) || PERIOD_START[b.start - 1] || "";
+      const t2 = validClock((e.end || "").slice(11, 16)) || PERIOD_END[b.end - 1] || "";
       const meta = [e.location, e.teacher].filter(Boolean).join(" · ");
+      const eid = cardEvents.push(Object.assign({}, e, { _dayLabel: d.label, _t1: t1, _t2: t2, _b: b })) - 1;
       list.push({
         b,
-        html: `<div class="tg-course" style="--c:${courseColor(e)}"
-          data-date="${d.date}" title="${esc(t1 + (t2 ? "–" + t2 : "") + " · " + (e.title || "课程"))}">
-          <i class="tg-time">${esc(t1)}</i>
+        html: `<button class="tg-course" style="--c:${courseColor(e)}" type="button"
+          data-date="${d.date}" data-eid="${eid}" title="${esc(t1 + (t2 ? "–" + t2 : "") + " · " + (e.title || "课程"))}">
           <b>${esc(e.title || "未命名课程")}</b>
-          <small>${esc(meta)}</small>
-        </div>`
+          ${meta ? `<small>${esc(meta)}</small>` : ""}
+        </button>`
       });
     });
     list.sort((a, b) => a.b.start - b.b.start || a.b.end - b.b.end);
@@ -795,15 +968,45 @@ function weekHtmlFor(days, schedule) {
 
   return {
     periodCount,
-    html: `<div class="timetable" style="grid-template-rows:46px repeat(${periodCount},44px)">
+    cardEvents,
+    html: `<div class="timetable" style="grid-template-rows:42px repeat(${periodCount},${lastTimetableRowH}px)">
       <div class="tg-corner" style="grid-column:1;grid-row:1"><b>节</b><span>时间</span></div>
       ${head}${slots}${cells}${cards.join("")}
     </div>`
   };
 }
 
-function bindWeekCards(root, days) {
-  root.querySelectorAll(".tg-day,.tg-course,.tg-exam").forEach((el) => {
+function closeCourseSheet() {
+  const m = $("#courseMask");
+  if (m) m.classList.add("hidden");
+}
+
+function openCourseSheet(ev) {
+  if (!ev) return;
+  const titleEl = $("#courseTitle");
+  const bodyEl = $("#courseBody");
+  const mask = $("#courseMask");
+  if (!titleEl || !bodyEl || !mask) return;
+  titleEl.textContent = ev.title || "课程详情";
+  const sec = ev.sections || (ev._b ? `${ev._b.start}-${ev._b.end}` : "");
+  const clock = [ev._t1, ev._t2].filter(Boolean).join(" – ");
+  const timeText = [ev._dayLabel, sec ? `第 ${sec} 节` : "", clock].filter(Boolean).join(" · ");
+  const rows = [
+    ["时间", timeText],
+    ["地点", ev.location || "暂未安排教室"],
+    ["教师", ev.teacher || "暂未安排教师"],
+    ["周次", ev.desc || ""],
+    ["学分", ev.credit ? `${ev.credit} 学分` : ""],
+    ["代码", ev.code || ""],
+  ].filter((r) => r[1]);
+  bodyEl.innerHTML = rows.map(([k, v]) =>
+    `<div class="courserow"><span>${esc(k)}</span><b>${esc(v)}</b></div>`
+  ).join("");
+  mask.classList.remove("hidden");
+}
+
+function bindWeekCards(root, days, cardEvents) {
+  root.querySelectorAll(".tg-day").forEach((el) => {
     el.addEventListener("click", () => {
       const idx = days.findIndex((d) => d.date === el.dataset.date);
       if (idx < 0) return;
@@ -812,6 +1015,14 @@ function bindWeekCards(root, days) {
       try { localStorage.setItem("neu.schedule.view", "day"); } catch {}
       applyViewUI();
       renderSchedule(state.schedule);
+    });
+  });
+  root.querySelectorAll(".tg-course").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const idx = Number(el.dataset.eid);
+      const ev = Array.isArray(cardEvents) ? cardEvents[idx] : null;
+      if (ev) openCourseSheet(ev);
     });
   });
 }
@@ -830,8 +1041,8 @@ function renderWeek(days) {
   $("#examUpNext").classList.add("hidden");
   const page = weekHtmlFor(days, state.schedule);
   $("#timeline").innerHTML = page.html;
-  bindWeekCards($("#timeline"), days);
-  requestAnimationFrame(() => fitTimetable(page.periodCount));
+  bindWeekCards($("#timeline"), days, page.cardEvents);
+  fitTimetable(page.periodCount);
 }
 
 function applyViewUI() {
@@ -848,9 +1059,10 @@ $$("#viewToggle button").forEach((b) => b.addEventListener("click", () => {
 }));
 
 function renderTimeline(day) {
+  const isCur = isViewingCurrentTerm(state.schedule);
   const events = (state.schedule?.events || []).filter((e) => (e.start || "").slice(0, 10) === day.date);
-  const exams = examsForDate(day.date);
-  $("#dayTitle").textContent = `${day.label} · ${day.date.slice(5)}`;
+  const exams = isCur ? examsForDate(day.date) : [];
+  $("#dayTitle").textContent = isCur ? `${day.label} · ${day.date.slice(5)}` : `${day.label} · 第 ${state.schedule?.week || 1} 周`;
   const all = [
     ...events.map((e) => ({ kind: "course", start: e.start || "", data: e })),
     ...exams.map((e) => ({ kind: "exam", start: e.start || "", data: e })),
@@ -927,8 +1139,71 @@ function addDays(d, n) {
   return x;
 }
 
+function buildTermWeek(term, weekNo, anchorDate) {
+  const entry = state.byTerm && state.byTerm[term];
+  const courses = entry && Array.isArray(entry.courses) ? entry.courses : null;
+  if (!courses) return null;
+  const info = termInfo(term);
+  let targetWeek = Number(weekNo) || 0;
+  if (!targetWeek) {
+    let minW = 999;
+    courses.forEach((c) => {
+      if (c && c.arranged !== false && Array.isArray(c.weeks) && c.weeks.length) {
+        c.weeks.forEach((w) => { if (w > 0 && w < minW) minW = w; });
+      }
+    });
+    targetWeek = minW < 999 ? minW : 1;
+  }
+  const start = sundayOf(anchorDate || new Date());
+  const days = [];
+  for (let i = 0; i < 7; i++) days.push(addDays(start, i));
+  const events = [];
+  days.forEach((d, i) => {
+    const colDay = i === 0 ? 7 : i;
+    for (const c of courses) {
+      if (!c.arranged || c.day !== colDay) continue;
+      if (!Array.isArray(c.weeks) || !c.weeks.includes(targetWeek)) continue;
+      const { t1, t2 } = courseTimeRange(c);
+      events.push({
+        title: c.course || "",
+        start: `${ymd(d)}T${t1}:00`,
+        end: `${ymd(d)}T${t2}:00`,
+        location: c.place || "",
+        desc: c.weeks_text || "",
+        teacher: c.teacher || "",
+        sections: c.begin_section ? `${c.begin_section}-${c.end_section}` : "",
+        begin_section: c.begin_section || 0,
+        end_section: c.end_section || 0,
+        credit: c.credit || "",
+        code: c.code || "",
+        color: c.color || "",
+      });
+    }
+  });
+  events.sort((a, b) => (a.start || "").localeCompare(b.start || ""));
+  return {
+    start: ymd(start),
+    end: ymd(addDays(start, 6)),
+    week: targetWeek,
+    current_week: (state.schedule && state.schedule.current_week) || targetWeek,
+    term,
+    term_name: info.name || term,
+    current_term: state.currentTerm || term,
+    is_current_term: term === state.currentTerm,
+    terms: state.terms,
+    events,
+    courses,
+  };
+}
+
 function computeWeek(anchor) {
   const base = state.schedule || {};
+  if (!isViewingCurrentTerm(base)) {
+    const curStart = new Date((base.start || ymd(sundayOf(new Date()))) + "T00:00:00");
+    const deltaWeeks = Math.round((sundayOf(anchor) - sundayOf(curStart)) / 86400000 / 7);
+    const nextWeek = Math.max(1, (Number(base.week) || 1) + deltaWeeks);
+    return buildTermWeek(base.term || state.selectedTerm, nextWeek, anchor);
+  }
   const courses = base.courses;
   if (!Array.isArray(courses) || !courses.length) return null;
   const cur = Number(base.current_week || base.week || 1);
@@ -945,7 +1220,7 @@ function computeWeek(anchor) {
     for (const c of courses) {
       if (!c.arranged || c.day !== colDay) continue;
       if (!Array.isArray(c.weeks) || !c.weeks.includes(weekNo)) continue;
-      const t1 = c.begin || "00:00", t2 = c.end || t1;
+      const { t1, t2 } = courseTimeRange(c);
       events.push({
         title: c.course || "",
         start: `${ymd(d)}T${t1}:00`,
@@ -954,14 +1229,74 @@ function computeWeek(anchor) {
         desc: c.weeks_text || "",
         teacher: c.teacher || "",
         sections: c.begin_section ? `${c.begin_section}-${c.end_section}` : "",
+        begin_section: c.begin_section || 0,
+        end_section: c.end_section || 0,
+        credit: c.credit || "",
+        code: c.code || "",
         color: c.color || "",
       });
     }
   });
   events.sort((a, b) => (a.start || "").localeCompare(b.start || ""));
   const week = Math.round((start - first) / 86400000 / 7) + 1;
-  return { start: ymd(start), end: ymd(addDays(start, 6)), week,
-           current_week: cur, events, courses };
+  return {
+    start: ymd(start),
+    end: ymd(addDays(start, 6)),
+    week,
+    current_week: cur,
+    term: base.term || state.currentTerm || "",
+    term_name: base.term_name || "",
+    current_term: base.current_term || state.currentTerm || "",
+    is_current_term: true,
+    terms: state.terms,
+    events,
+    courses,
+  };
+}
+
+let termBusy = false;
+async function switchTerm(term) {
+  if (!term || termBusy) return;
+  if (term === state.currentTerm && state.data && state.data.schedule && isViewingCurrentTerm(state.data.schedule)) {
+    state.selectedTerm = term;
+    state.schedule = state.data.schedule;
+    normalizeScheduleToToday(state.data);
+    renderSchedule(state.data.schedule);
+    return;
+  }
+  const local = buildTermWeek(term, 0, new Date());
+  if (local) {
+    state.selectedTerm = term;
+    state.selectedDay = 0;
+    renderSchedule(local);
+    return;
+  }
+  termBusy = true;
+  const sel = $("#termSelect");
+  if (sel) sel.disabled = true;
+  try {
+    const q = new URLSearchParams({ term });
+    const d = await withTimeout(api(`/api/schedule?${q.toString()}`), 20000, "切换学期超时");
+    if (d && !d.error) {
+      d.term = d.term || term;
+      syncTermState(d);
+      if (state.data && state.data.schedule) {
+        state.data.schedule.terms = state.terms;
+        state.data.schedule.by_term = state.byTerm;
+        saveCache(state.data);
+      }
+      state.selectedTerm = d.term;
+      state.selectedDay = d.is_current_term ? null : 0;
+      renderSchedule(d);
+    } else {
+      toast((d && d.error) || "该学期暂无课表");
+    }
+  } catch (e) {
+    toast("切换学期失败：" + e.message);
+  } finally {
+    termBusy = false;
+    if (sel) sel.disabled = false;
+  }
 }
 
 // 打开软件/刷新后把课表锚定到“今天所在周”，避免直接显示上次刷新时的旧周。
@@ -1022,8 +1357,13 @@ async function goThisWeek() {
   try {
     const today = ymd(new Date());
     let local = state.data && state.data.schedule;
+    if (local && state.currentTerm && local.term && local.term !== state.currentTerm) {
+      local = buildTermWeek(state.currentTerm, 0, new Date()) || local;
+    }
+    state.selectedTerm = state.currentTerm || (local && local.term) || "";
     // 优先回到上次刷新得到的“本周”数据；跨周时再基于整学期课表计算
     if (!local || local.start > today || local.end < today) {
+      state.schedule = local || state.schedule;
       local = computeWeek(new Date());
     }
     if (!local) {
@@ -1044,9 +1384,91 @@ async function goThisWeek() {
   }
 }
 
+function closeWeekSheet() {
+  const m = $("#weekMask");
+  if (m) m.classList.add("hidden");
+}
+
+function jumpToWeek(targetWeek) {
+  const w = Math.max(1, Math.min(25, Number(targetWeek) || 1));
+  const base = state.schedule || {};
+  closeWeekSheet();
+  if (!isViewingCurrentTerm(base)) {
+    const local = buildTermWeek(base.term || state.selectedTerm, w, new Date());
+    if (local) {
+      state.selectedDay = 0;
+      renderSchedule(local);
+    }
+    return;
+  }
+  const curW = Number(base.week || 1);
+  const delta = w - curW;
+  if (!delta) return;
+  const anchor = new Date((state.weekStart || sundayOf(new Date())).getTime() + delta * 7 * 86400000);
+  const local = computeWeek(anchor);
+  if (local) {
+    state.selectedDay = null;
+    renderSchedule(local);
+  }
+}
+
+function openWeekSheet() {
+  const grid = $("#weekGrid");
+  const mask = $("#weekMask");
+  if (!grid || !mask || !state.schedule) return;
+  const activeWeek = Number(state.schedule.week || 1);
+  const curWeek = isViewingCurrentTerm(state.schedule) ? Number(state.schedule.current_week || 0) : 0;
+  const hasCourse = new Set();
+  let maxW = 20;
+  (state.schedule.courses || []).forEach((c) => {
+    if (!c || c.arranged === false || !Array.isArray(c.weeks)) return;
+    c.weeks.forEach((w) => {
+      if (w > 0 && w <= 25) {
+        hasCourse.add(w);
+        if (w > maxW) maxW = w;
+      }
+    });
+  });
+  const total = Math.max(20, maxW);
+  grid.innerHTML = Array.from({ length: total }, (_, i) => {
+    const w = i + 1;
+    const on = w === activeWeek;
+    const cur = w === curWeek;
+    const has = hasCourse.has(w);
+    return `<button class="weekcell${on ? " on" : ""}${cur ? " cur" : ""}${has ? " has" : ""}" data-w="${w}" type="button">
+      <b>${w}</b><span>${cur ? "本周" : "周"}</span>
+    </button>`;
+  }).join("");
+  $$("#weekGrid .weekcell").forEach((btn) => btn.addEventListener("click", () => {
+    jumpToWeek(Number(btn.dataset.w));
+  }));
+  mask.classList.remove("hidden");
+}
+
 $("#prevWeek").addEventListener("click", () => loadWeek(-1));
 $("#nextWeek").addEventListener("click", () => loadWeek(1));
 $("#btnThisWeek").addEventListener("click", goThisWeek);
+$("#weekTitleBtn").addEventListener("click", openWeekSheet);
+$("#weekCancel").addEventListener("click", closeWeekSheet);
+$("#weekMask").addEventListener("click", (e) => { if (e.target === $("#weekMask")) closeWeekSheet(); });
+$("#courseClose").addEventListener("click", closeCourseSheet);
+$("#courseMask").addEventListener("click", (e) => { if (e.target === $("#courseMask")) closeCourseSheet(); });
+
+/* 底部弹层防滚动穿透：未在可滚动列表内滑动时拦截默认滚动 */
+(() => {
+  const scrollables = ".exportlist,.diffsheet,.composesheet";
+  document.addEventListener("touchmove", (e) => {
+    const mask = e.target && e.target.closest && e.target.closest(".sheetmask:not(.hidden)");
+    if (!mask) return;
+    const scroller = e.target.closest(scrollables);
+    if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1) {
+      if (e.cancelable) e.preventDefault();
+    }
+  }, { passive: false });
+})();
+$("#termSelect").addEventListener("click", openTermSheet);
+$("#termCancel").addEventListener("click", closeTermSheet);
+$("#termMask").addEventListener("click", (e) => { if (e.target === $("#termMask")) closeTermSheet(); });
 
 /* 周课表跟手横向滑动：当前周和相邻周并排，松手吸附 */
 (() => {
@@ -1058,31 +1480,37 @@ $("#btnThisWeek").addEventListener("click", goThisWeek);
   let blockClickUntil = 0;
   let snapTimer = 0;
 
-  const allowed = (target) => !(target && target.closest &&
-    target.closest("button,a,input,textarea,select,.sheet,.tabbar"));
+  const allowed = (target) => {
+    if (!target || !target.closest) return true;
+    if (target.closest(".tg-course,.tg-day,.tg-exam")) return true;
+    return !target.closest("button,a,input,textarea,select,.sheet,.tabbar");
+  };
   const viewWidth = () => timeline.clientWidth || panel.clientWidth || 360;
 
   const begin = (x, y) => {
     if (state.view !== "week" || weekBusy) return;
+    if (document.querySelector(".sheetmask:not(.hidden)")) return;
     clearTimeout(snapTimer);
     drag = { x, y, horiz: false, track: null, width: 0 };
   };
 
   const buildTrack = (dir) => {
     if (drag.adj) return true;
+    const baseWeek = Number((state.schedule && state.schedule.week) || 1);
+    if (!isViewingCurrentTerm(state.schedule) && dir < 0 && baseWeek <= 1) return false;
     const anchor = new Date((state.weekStart || sundayOf(new Date())).getTime() + dir * 7 * 86400000);
     const adjacent = computeWeek(anchor);
     if (!adjacent) return false;
     const days = daysFromSchedule(adjacent);
     const currentGrid = timeline.firstElementChild;
     if (!currentGrid) return false;
-    const adjacentHtml = weekHtmlFor(days, adjacent).html;
+    const adjPage = weekHtmlFor(days, adjacent);
     const currentPage = document.createElement("div");
     currentPage.className = "week-page";
     currentPage.appendChild(currentGrid); // 保留当前节点，避免触摸目标被销毁
     const adjacentPage = document.createElement("div");
     adjacentPage.className = "week-page";
-    adjacentPage.innerHTML = adjacentHtml;
+    adjacentPage.innerHTML = adjPage.html;
     const track = document.createElement("div");
     track.className = "week-track";
     if (dir > 0) track.append(currentPage, adjacentPage);
@@ -1093,10 +1521,11 @@ $("#btnThisWeek").addEventListener("click", goThisWeek);
     drag.adj = adjacent;
     drag.dir = dir;
     drag.currentGrid = currentGrid;
+    drag.periodCount = adjPage.periodCount;
     drag.width = viewWidth();
     drag.base = dir > 0 ? 0 : -drag.width;
     track.style.transform = `translate3d(${drag.base}px,0,0)`;
-    requestAnimationFrame(() => fitTimetable(12));
+    fitTimetable(adjPage.periodCount || 12);
     return true;
   };
 
@@ -1120,7 +1549,7 @@ $("#btnThisWeek").addEventListener("click", goThisWeek);
     if (grid) timeline.replaceChildren(grid);
     timeline.classList.remove("week-swiping");
     timeline.style.transform = "";
-    requestAnimationFrame(() => fitTimetable(12));
+    fitTimetable(12);
   };
 
   const finish = (x) => {
@@ -1130,7 +1559,7 @@ $("#btnThisWeek").addEventListener("click", goThisWeek);
     const horiz = d.horiz;
     drag = null;
     if (!horiz || !d.track) return;
-    blockClickUntil = Date.now() + 520;
+    blockClickUntil = Date.now() + 240;
     const width = d.width || viewWidth();
     const threshold = Math.max(56, width * 0.22);
     const go = d.dir > 0 ? dx < -threshold : dx > threshold;
@@ -1235,9 +1664,16 @@ function examDayText(x) {
 
 function renderExams(exams) {
   const box = $("#examList");
-  if (!exams) { box.innerHTML = `<div class="empty">暂无考试数据</div>`; return; }
-  $("#examNote").textContent = exams.note || (exams.status === "ok" ? "来自新教务系统" : "");
+  const countEl = $("#examCount");
+  if (!exams) {
+    if (countEl) countEl.textContent = "";
+    box.innerHTML = `<div class="empty">暂无考试数据</div>`;
+    return;
+  }
+  const noteText = exams.note && exams.note !== "来自新教务系统" ? exams.note : "";
+  $("#examNote").textContent = noteText;
   const items = (exams.items || []).slice();
+  if (countEl) countEl.textContent = items.length ? `${items.length} 场` : "";
   if (!items.length) {
     box.innerHTML = exams.cards?.length
       ? exams.cards.map((c) => `<div class="grade"><div class="g-name"><b>${esc(c.name)}</b></div>
@@ -1322,10 +1758,18 @@ function convertedGrade(raw) {
   return (Number(s) / 10 - 5).toFixed(1);
 }
 
+let gradeSelectedTerm = "";
+
 function renderGrades(grades) {
   const hero = $("#gpaHero");
   const list = $("#gradeList");
-  if (!grades) { hero.innerHTML = ""; list.innerHTML = `<div class="empty">暂无成绩</div>`; return; }
+  const filtersEl = $("#gradeFilters");
+  if (!grades) {
+    hero.innerHTML = "";
+    if (filtersEl) { filtersEl.innerHTML = ""; filtersEl.classList.add("hidden"); }
+    list.innerHTML = `<div class="empty">暂无成绩</div>`;
+    return;
+  }
   const r = grades.rank || {};
   const items = grades.items || [];
   const gpaRaw = String(r.gpa == null ? "" : r.gpa).trim();
@@ -1342,35 +1786,79 @@ function renderGrades(grades) {
     </div>
   </div>`;
 
-  $("#gradeCount").textContent = `${items.length} 门`;
-  if (!items.length) { list.innerHTML = `<div class="empty">暂无成绩</div>`; return; }
+  if (!items.length) {
+    $("#gradeCount").textContent = "0 门";
+    if (filtersEl) { filtersEl.innerHTML = ""; filtersEl.classList.add("hidden"); }
+    list.innerHTML = `<div class="empty">暂无成绩</div>`;
+    return;
+  }
 
-  const row = (x) => {
-    const raw = String(x.score ?? "").trim();
-    const num = parseFloat(raw);
-    const numeric = /^[-+]?\d+(?:\.\d+)?$/.test(raw);
-    let cls = "txt";
-    if (numeric && !isNaN(num)) cls = num >= 90 ? "s90" : num >= 80 ? "s80" : num >= 60 ? "s60" : "s0";
-    const kind = gradeKind(x);
-    const type = String(x.type || "");
-    const metaParts = [
-      x.term,
-      type && !/考查|考试/.test(type) ? type : "",
-      x.credit ? `${x.credit} 学分` : "",
-    ].filter(Boolean);
-    const meta = metaParts.map(esc).join(" · ");
-    const pct = numeric && !isNaN(num) ? Math.max(0, Math.min(100, num)) : null;
-    return `<div class="grade">
-      <div class="g-name">
-        <b>${esc(x.course || "")}</b>
-        <span>${meta}${kind ? ` <i class="g-kind ${kind === "考试课" ? "is-exam" : "is-check"}">${kind}</i>` : ""}</span>
-      </div>
-      <div class="score ${cls}" title="原始成绩 ${esc(raw || "—")}">${esc(convertedGrade(raw))}</div>
-      ${pct != null ? `<div class="g-bar"><i style="width:${pct}%"></i></div>` : ""}
-    </div>`;
+  // 提取学期筛选胶囊（按出现顺序去重）
+  const termCounts = new Map();
+  items.forEach((x) => {
+    const t = String(x.term || "").trim();
+    if (t) termCounts.set(t, (termCounts.get(t) || 0) + 1);
+  });
+  const termKeys = Array.from(termCounts.keys()).sort((a, b) => b.localeCompare(a));
+  if (gradeSelectedTerm && !termCounts.has(gradeSelectedTerm)) gradeSelectedTerm = "";
+
+  const renderRows = () => {
+    const filtered = gradeSelectedTerm
+      ? items.filter((x) => String(x.term || "").trim() === gradeSelectedTerm)
+      : items;
+    const totalCredits = filtered.reduce((acc, x) => acc + (parseFloat(x.credit) || 0), 0);
+    $("#gradeCount").textContent = totalCredits > 0
+      ? `${filtered.length} 门 · ${Math.round(totalCredits * 10) / 10} 学分`
+      : `${filtered.length} 门`;
+
+    const row = (x) => {
+      const raw = String(x.score ?? "").trim();
+      const num = parseFloat(raw);
+      const numeric = /^[-+]?\d+(?:\.\d+)?$/.test(raw);
+      let cls = "txt";
+      if (numeric && !isNaN(num)) cls = num >= 90 ? "s90" : num >= 80 ? "s80" : num >= 60 ? "s60" : "s0";
+      const kind = gradeKind(x);
+      const type = String(x.type || "");
+      const metaParts = [
+        !gradeSelectedTerm ? x.term : "",
+        type && !/考查|考试/.test(type) ? type : "",
+        x.credit ? `${x.credit} 学分` : "",
+      ].filter(Boolean);
+      const meta = metaParts.map(esc).join(" · ");
+      const pct = numeric && !isNaN(num) ? Math.max(0, Math.min(100, num)) : null;
+      const gpaVal = String(x.gpa ?? "").trim() || (numeric ? convertedGrade(raw) : "");
+      return `<div class="grade">
+        <div class="g-name">
+          <b>${esc(x.course || "")}</b>
+          <span>${meta}${kind ? ` <i class="g-kind ${kind === "考试课" ? "is-exam" : "is-check"}">${kind}</i>` : ""}</span>
+        </div>
+        <div class="scorebox">
+          <div class="score ${cls}">${esc(raw || "—")}</div>
+          ${gpaVal && gpaVal !== raw ? `<small class="score-gpa">绩点 ${esc(gpaVal)}</small>` : ""}
+        </div>
+        ${pct != null ? `<div class="g-bar"><i style="width:${pct}%"></i></div>` : ""}
+      </div>`;
+    };
+    list.innerHTML = filtered.map(row).join("");
   };
 
-  list.innerHTML = items.map(row).join("");
+  if (filtersEl && termKeys.length > 1) {
+    const chips = [
+      `<button class="grade-filter${!gradeSelectedTerm ? " on" : ""}" data-term="" type="button">全部<i>${items.length}</i></button>`,
+      ...termKeys.map((t) => `<button class="grade-filter${gradeSelectedTerm === t ? " on" : ""}" data-term="${esc(t)}" type="button">${esc(t)}<i>${termCounts.get(t)}</i></button>`)
+    ];
+    filtersEl.innerHTML = chips.join("");
+    filtersEl.classList.remove("hidden");
+    $$("#gradeFilters .grade-filter").forEach((btn) => btn.addEventListener("click", () => {
+      gradeSelectedTerm = btn.dataset.term || "";
+      $$("#gradeFilters .grade-filter").forEach((b) => b.classList.toggle("on", b === btn));
+      renderRows();
+    }));
+  } else if (filtersEl) {
+    filtersEl.innerHTML = "";
+    filtersEl.classList.add("hidden");
+  }
+  renderRows();
 }
 
 /* ---------------- 网费 ---------------- */
@@ -1446,10 +1934,13 @@ function renderNetPlan(net, usage) {
     <div class="freebar"><i id="freeBar"></i></div>
     <div class="ruler">${ruler}<b id="netMark" class="mark"></b></div>
     <div class="ticks">${ticks}</div>
-    <div class="tiertable">${rows}</div>
-    <p class="plan-note">${source ? source + "<br>" : ""}仅对 IPv4 下行流量计费；IPv6、校内资源、IPv4 上行免费。
-      每日 0:00–6:00 外网流量免费；一个账号最多 5 台设备同时在线。
-      依据学校学生上网资费政策，实际账单以 ipgw 为准。</p>
+    <details class="tierdetails">
+      <summary><span>阶梯计费说明</span><b id="tierCurSummary">6 档规则</b></summary>
+      <div class="tiertable">${rows}</div>
+      <p class="plan-note">${source ? source + "<br>" : ""}仅对 IPv4 下行流量计费；IPv6、校内资源、IPv4 上行免费。
+        每日 0:00–6:00 外网流量免费；一个账号最多 5 台设备同时在线。
+        依据学校学生上网资费政策，实际账单以 ipgw 为准。</p>
+    </details>
   </div>`;
 
   let current = usage;
@@ -1483,6 +1974,8 @@ function renderNetPlan(net, usage) {
       ? `10G 免费额度内，还剩 ${diff.toFixed(1)}G`
       : diff >= -0.05 ? "10G 免费额度已用完" : `已超出免费额度 ${(current - NET_FREE_GB).toFixed(1)}G`;
     $$(".tierrow").forEach((r, i) => r.classList.toggle("on", i === f.tier));
+    const sumEl = $("#tierCurSummary");
+    if (sumEl && NET_TIERS[f.tier]) sumEl.textContent = `当前第${NET_TIERS[f.tier].no}档（${NET_TIERS[f.tier].range}）`;
   };
   const input = $("#netUsage");
   if (input) input.addEventListener("input", sync);
@@ -1540,8 +2033,8 @@ function renderLoginMode(session) {
   $("#savedLogin").classList.toggle("hidden", !saved);
   $("#manualLogin").classList.toggle("hidden", !!saved);
   $("#loginHint").textContent = saved
-    ? "账号密码只保存在本机，不会上传；换设备请导入 state"
-    : "登录一次后，导出 state.json 带到新设备可免二次验证";
+    ? "账号密码经本机加密保存，不会上传至第三方服务器"
+    : "账号密码仅保存在本机，不会上传至第三方服务器";
   if (!saved) return;
   $("#username").value = saved;
   $("#savedName").textContent = (session.saved_name || "已保存账号").trim();
@@ -1751,21 +2244,98 @@ $("#passCancel").addEventListener("click", () => finishPass(null));
 $("#passMask").addEventListener("click", (e) => { if (e.target === $("#passMask")) finishPass(null); });
 $("#passInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#passOk").click(); });
 
-function exportTimetableCsv() {
+let exportSelectedTerm = "";
+
+function closeExportKb() {
+  $("#exportKbMask").classList.add("hidden");
+}
+
+function openExportKbSheet() {
+  const listEl = $("#exportTermList");
+  const active = state.selectedTerm || (state.schedule && state.schedule.term) || state.currentTerm || "";
+  const list = (state.terms || []).slice();
+  if (active && !list.some((t) => t.code === active)) {
+    list.unshift({ code: active, name: (state.schedule && state.schedule.term_name) || active, current: active === state.currentTerm });
+  }
+  if (!list.length) {
+    exportTimetableCsv("");
+    return;
+  }
+  exportSelectedTerm = active || list[0].code;
+  listEl.innerHTML = list.map((t) => {
+    const cached = state.byTerm && state.byTerm[t.code];
+    const count = cached && Array.isArray(cached.courses) ? `${cached.courses.length} 门课` : "导出时拉取";
+    const badge = t.current ? `<em class="exportbadge">当前</em>` : "";
+    const on = t.code === exportSelectedTerm;
+    return `<button class="exportitem${on ? " on" : ""}" data-term="${esc(t.code)}" type="button">
+      <span class="exportname"><b>${esc(t.name || t.code)}</b>${badge}<small>${esc(t.code)} · ${esc(count)}</small></span>
+      <i class="exportmark">${on ? "✓" : ""}</i>
+    </button>`;
+  }).join("");
+  $$("#exportTermList .exportitem").forEach((btn) => btn.addEventListener("click", () => {
+    exportSelectedTerm = btn.dataset.term || "";
+    $$("#exportTermList .exportitem").forEach((b) => {
+      const hit = b === btn;
+      b.classList.toggle("on", hit);
+      const m = b.querySelector(".exportmark");
+      if (m) m.textContent = hit ? "✓" : "";
+    });
+  }));
+  $("#exportKbMask").classList.remove("hidden");
+  const activeEl = listEl.querySelector(".exportitem.on");
+  if (activeEl) requestAnimationFrame(() => activeEl.scrollIntoView({ block: "nearest" }));
+}
+
+function exportTimetableCsv(term) {
+  const t = term || "";
   if (!window.NEU) {
-    toast("正在下载课表 CSV");
-    location.href = "/api/export/timetable.csv";
+    if (state.session && state.session.demo) {
+      toast("演示模式不导出课表文件");
+      return;
+    }
+    toast(t ? `正在下载 ${t} 课表 CSV` : "正在下载课表 CSV");
+    location.href = t ? `/api/export/timetable.csv?term=${encodeURIComponent(t)}` : "/api/export/timetable.csv";
     return;
   }
   try {
-    const r = String(window.NEU.exportCsv("timetable") || "");
+    const r = String(
+      window.NEU.exportCsvForTerm
+        ? window.NEU.exportCsvForTerm("timetable", t)
+        : window.NEU.exportCsv("timetable") || ""
+    );
     toast(r.startsWith("ERR") ? r : "已导出明文课表：" + r);
   } catch (e) {
     toast("导出失败：" + e.message);
   }
 }
 
-$("#btnExportKb").addEventListener("click", exportTimetableCsv);
+function exportExamsCsv() {
+  if (!window.NEU) {
+    if (state.session && state.session.demo) {
+      toast("演示模式不导出考试文件");
+      return;
+    }
+    toast("正在下载考试安排 CSV");
+    location.href = "/api/export/exams.csv";
+    return;
+  }
+  try {
+    const r = String(window.NEU.exportCsv("exams") || "");
+    toast(r.startsWith("ERR") ? r : "已导出考试安排：" + r);
+  } catch (e) {
+    toast("导出失败：" + e.message);
+  }
+}
+
+$("#btnExportKb").addEventListener("click", openExportKbSheet);
+if ($("#btnExportExams")) $("#btnExportExams").addEventListener("click", exportExamsCsv);
+$("#exportKbConfirm").addEventListener("click", () => {
+  const term = exportSelectedTerm;
+  closeExportKb();
+  exportTimetableCsv(term);
+});
+$("#exportKbCancel").addEventListener("click", closeExportKb);
+$("#exportKbMask").addEventListener("click", (e) => { if (e.target === $("#exportKbMask")) closeExportKb(); });
 $("#btnClearCache").addEventListener("click", () => {
   closeSheet();
   if (window.NEU && window.NEU.call) window.NEU.call("clearWebCache", "{}");
@@ -2035,7 +2605,7 @@ function renderMail(data) {
     <div class="from">${esc(x.from || "")}</div>
     <div class="date">${esc((x.date || "").slice(5, 16))}</div>
     <div class="subject">${esc(x.subject || "(无主题)")}</div>
-    <div class="flags">${x.attached ? "附件 · " : ""}${x.unread ? "未读" : "已读"}</div>
+    <div class="flags">${x.attached ? `<i class="mailpill">附件</i>` : ""}${x.unread ? `<i class="mailpill is-unread">未读</i>` : "已读"}</div>
   </div>`;
   list.innerHTML = `<div class="mailgroup-head"><span>未读</span><b>${unread}</b></div>
     ${unreadItems.length ? unreadItems.map(row).join("") : `<div class="mailnone">没有未读邮件</div>`}
@@ -2100,7 +2670,14 @@ function renderMailDetail(d) {
     <div class="meta">${esc(d.from || "")}<br>${esc(d.date || "")}</div>`;
   $("#mailBody").textContent = d.text || "（正文为空）";
   const atts = d.attachments || [];
-  $("#mailAttach").textContent = atts.length ? "附件：" + atts.join(" · ") : "";
+  const attBox = $("#mailAttach");
+  if (atts.length) {
+    attBox.innerHTML = `<div class="mailattach-k">附件（${atts.length}）</div><div class="mailattach-tags">${atts.map((a) => `<span>${esc(a)}</span>`).join("")}</div>`;
+    attBox.classList.remove("hidden");
+  } else {
+    attBox.innerHTML = "";
+    attBox.classList.add("hidden");
+  }
   if (d.web_url) mailWebUrl = d.web_url;
 }
 
@@ -2376,6 +2953,12 @@ function restoreComposeDraft() {
 }
 
 function handleBack() {
+  if (!$("#courseMask").classList.contains("hidden")) { closeCourseSheet(); return true; }
+  if (!$("#weekMask").classList.contains("hidden")) { closeWeekSheet(); return true; }
+  if (!$("#termMask").classList.contains("hidden")) { closeTermSheet(); return true; }
+  if (!$("#exportKbMask").classList.contains("hidden")) { closeExportKb(); return true; }
+  if (!$("#diffMask").classList.contains("hidden")) { closeDataDiff(); return true; }
+  if (!$("#tabsMask").classList.contains("hidden")) { $("#tabsMask").classList.add("hidden"); return true; }
   if (!$("#composeMask").classList.contains("hidden")) { closeCompose(); return true; }
   if (!$("#passMask").classList.contains("hidden")) { finishPass(null); return true; }
   if (!$("#payMask").classList.contains("hidden")) { closePaySheet(); return true; }

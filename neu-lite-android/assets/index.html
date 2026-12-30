@@ -84,22 +84,33 @@
     <!-- 课表 -->
     <section id="panel-schedule" class="panel">
       <div class="section-head">
-        <h3><i>01</i>课表</h3>
+        <h3><i>01</i>课表<small id="termMeta" class="headmeta"></small></h3>
         <div class="actions">
-          <div class="seg" id="viewToggle">
-            <button data-view="day" class="on">日</button>
-            <button data-view="week">周</button>
-          </div>
-          <button id="btnExportKb" class="textbtn">导出课表</button>
+          <button id="btnExportKb" class="exportbtn" type="button">导出课表</button>
         </div>
       </div>
       <div class="weekcard">
+        <div id="termBar" class="termbar">
+          <button id="termSelect" class="termbtn hidden" type="button" aria-label="切换学期">
+            <span id="termSelectText" class="termbtn-txt">当前学期</span>
+            <em id="termSelectBadge" class="exportbadge hidden">当前</em>
+            <i class="termcaret">▾</i>
+          </button>
+          <div class="seg viewseg" id="viewToggle" role="tablist" aria-label="课表视图">
+            <button data-view="day" class="on" type="button">日</button>
+            <button data-view="week" type="button">周</button>
+          </div>
+        </div>
         <div class="weeknav">
           <button id="prevWeek" class="navbtn" aria-label="上一周">←</button>
           <div class="weeklabel">
-            <div id="weekTitle">第 1 周</div>
-            <div id="weekRange" class="sub"></div>
-            <button id="btnThisWeek" class="weekhome" type="button">回到今天</button>
+            <button id="weekTitleBtn" class="weektitlebtn" type="button" aria-label="选择周次">
+              <span id="weekTitle">第 1 周</span><i class="weekcaret">▾</i>
+            </button>
+            <div class="weeksubrow">
+              <span id="weekRange" class="sub"></span>
+              <button id="btnThisWeek" class="weekhome" type="button">回到今天</button>
+            </div>
           </div>
           <button id="nextWeek" class="navbtn" aria-label="下一周">→</button>
         </div>
@@ -113,7 +124,10 @@
     <!-- 考试 -->
     <section id="panel-exams" class="panel hidden">
       <div class="section-head">
-        <h3><i>02</i>考试</h3>
+        <h3><i>02</i>考试<small id="examCount" class="headmeta"></small></h3>
+        <div class="actions">
+          <button id="btnExportExams" class="exportbtn" type="button">导出考试</button>
+        </div>
       </div>
       <div class="exam-center">
         <p id="examNote" class="sub note"></p>
@@ -124,10 +138,10 @@
     <!-- 成绩 -->
     <section id="panel-grades" class="panel hidden">
       <div class="section-head">
-        <h3><i>04</i>成绩</h3>
-        <span id="gradeCount" class="sub"></span>
+        <h3><i>04</i>成绩<small id="gradeCount" class="headmeta"></small></h3>
       </div>
       <div id="gpaHero"></div>
+      <div id="gradeFilters" class="grade-filters hidden"></div>
       <div id="gradeList" class="gradelist"></div>
     </section>
 
@@ -135,8 +149,8 @@
     <section id="panel-net" class="panel hidden">
       <div class="section-head"><h3><i>05</i>网费</h3></div>
       <div id="netCards" class="netcards"></div>
-      <button id="btnNetPay" class="netpay" type="button">网费充值</button>
       <div id="netPlan" class="netplan"></div>
+      <button id="btnNetPay" class="netpay" type="button">网费充值</button>
       <div id="netLinksHead" class="section-head subhead"><h3><i>附</i>自助服务</h3></div>
       <div id="netLinks" class="links"></div>
       <p id="netNote" class="sub note"></p>
@@ -283,6 +297,42 @@
 
 <div id="progress" class="progress hidden"><i></i></div>
 <div id="updateChip" class="updatechip hidden"><span class="spin"></span><span id="updateText">正在更新…</span></div>
+
+<div id="weekMask" class="sheetmask hidden">
+  <div class="sheet weeksheet">
+    <div class="sheet-title">选择周次</div>
+    <p id="weekSheetHint" class="exporthint">点击任意教学周直接跳转，带圆点表示该周有课。</p>
+    <div id="weekGrid" class="weekgrid"></div>
+    <button id="weekCancel" class="btn-switch" type="button">关闭</button>
+  </div>
+</div>
+
+<div id="courseMask" class="sheetmask hidden">
+  <div class="sheet coursesheet">
+    <div id="courseTitle" class="sheet-title">课程详情</div>
+    <div id="courseBody" class="coursebody"></div>
+    <button id="courseClose" class="btn-primary" type="button">知道了</button>
+  </div>
+</div>
+
+<div id="termMask" class="sheetmask hidden">
+  <div class="sheet exportsheet">
+    <div class="sheet-title">切换学期</div>
+    <p class="exporthint">已缓存学期秒切，其余学期选中后自动从教务拉取。</p>
+    <div id="termList" class="exportlist"></div>
+    <button id="termCancel" class="btn-switch" type="button">关闭</button>
+  </div>
+</div>
+
+<div id="exportKbMask" class="sheetmask hidden">
+  <div class="sheet exportsheet">
+    <div class="sheet-title">导出课表</div>
+    <p class="exporthint">选择要导出的学期课表（明文 CSV，文件名自动带学期后缀）。</p>
+    <div id="exportTermList" class="exportlist"></div>
+    <button id="exportKbConfirm" class="btn-primary" type="button">导出 CSV</button>
+    <button id="exportKbCancel" class="btn-switch" type="button">取消</button>
+  </div>
+</div>
 
 <div id="diffMask" class="sheetmask hidden">
   <div class="sheet diffsheet">

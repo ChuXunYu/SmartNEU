@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import sys
@@ -35,7 +36,7 @@ def build():
 def cmd_login(args):
     st, sess, auth = build()
     username = args.username or input("学号: ").strip()
-    password = args.password or input("密码: ").strip()
+    password = args.password or getpass.getpass("密码: ").strip()
     try:
         res = auth.login(username, password, remember=args.remember)
     except NeedSms:

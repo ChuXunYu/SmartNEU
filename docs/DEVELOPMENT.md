@@ -59,10 +59,11 @@ Android 打包使用的是副本：
 neu-lite-android/assets/
 ```
 
-修改后必须同步：
+修改后必须同步，并用校验脚本确认一致性：
 
 ```powershell
 Copy-Item neu-lite\web\app.js,neu-lite\web\index.html,neu-lite\web\style.css,neu-lite\web\diff.js neu-lite-android\assets -Force
+python scripts/check_web_sync.py
 ```
 
 `qrcode.js` 是第三方库，通常不需要改；若升级，两个目录都要更新。
@@ -191,19 +192,37 @@ $env:STUDENT_PASSWORD = "..."
 1. 修改 `neu-lite-android/AndroidManifest.xml`：
 
    ```xml
-   android:versionCode="23"
-   android:versionName="0.4.2"
+   android:versionCode="33"
+   android:versionName="0.4.12"
    ```
 
 2. 在 `CHANGELOG.md` 增加同版本小节；
-3. 提交并确认工作区干净；
-4. 执行：
+3. 运行发布前校验：
 
    ```powershell
-   pwsh .\scripts\release.ps1
+   python scripts/check_web_sync.py
+   node neu-lite/tests/diff.test.js
+   python -m compileall -q neu-lite/neulite neu-lite/tests neu-lite/run.py
    ```
 
-发布脚本需要 `FORGEJO_TOKEN`，或已保存的 Git 凭据。
+4. 提交并确认工作区干净，推送 `v*` 标签触发 GitHub Actions 发布（`.github/workflows/release.yml`）：
+
+   ```powershell
+   git tag -a v0.4.12 -m "日在NEU v0.4.12"
+   git push origin main --tags
+   ```
+
+   Workflow 会通过 `scripts/ci-build-apk.ps1 -RequireReleaseKeystore` 使用 Secret `ANDROID_KEYSTORE_BASE64` 构建签名 APK（产物 `RizaiNEU-v<version>.apk` 与 `SHA256SUMS.txt`）并自动发布到 GitHub Releases。
+
+   若需本地预演 CI 构建（不推送 Release）：
+
+   ```powershell
+   pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\ci-build-apk.ps1
+   ```
+
+   若使用 `ci/*.yml` 暂存工作流，可通过 `scripts/sync-ci.ps1` / `scripts/sync-ci.sh` 自动移入 `.github/workflows/`、推送并监听对应分支的运行结果。
+
+   > 旧版 Forgejo 发布脚本 `scripts/release.ps1` 仍保留在仓库中供参考，当前正式发布渠道已切换至 GitHub Releases。
 
 ## 相关文档
 

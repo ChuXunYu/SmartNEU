@@ -145,8 +145,8 @@
       !(g.added || []).length && !(g.changed || []).length && !g.gpa && !g.rank;
   }
 
-  function more(n) {
-    return n > MAX_ROWS ? `<p class="diffmore">还有 ${n - MAX_ROWS} 项未展开</p>` : "";
+  function more(hidden) {
+    return hidden > 0 ? `<p class="diffmore">还有 ${hidden} 项未展开</p>` : "";
   }
 
   /**
@@ -173,7 +173,8 @@
         rows.push(`<div class="diffrow mod"><i>修改</i><b>${e(c.course)}</b><span>${e(c.slot)}</span><span class="diffmeta">${fields}</span></div>`);
       });
       const total = (s.added || []).length + (s.removed || []).length + (s.changed || []).length;
-      parts.push(`<section class="diffsec"><div class="diffhead"><h4>课表</h4><span>${total} 处变化</span></div>${rows.join("")}${more(total)}</section>`);
+      const hidden = total - rows.length;
+      parts.push(`<section class="diffsec"><div class="diffhead"><h4>课表</h4><span>${total} 处变化</span></div>${rows.join("")}${more(hidden)}</section>`);
     }
 
     const hasGrades = g.gpa || g.rank || (g.added || []).length || (g.changed || []).length;
@@ -193,7 +194,8 @@
         rows.push(`<div class="diffrow mod"><i>变动</i><b>${e(x.course)}</b><span class="diffmeta">${fields}</span></div>`);
       });
       const total = (g.added || []).length + (g.changed || []).length + (g.gpa ? 1 : 0) + (g.rank ? 1 : 0);
-      parts.push(`<section class="diffsec"><div class="diffhead"><h4>成绩</h4><span>${total} 处变化</span></div>${rows.join("")}${more(total)}</section>`);
+      const hidden = total - rows.length;
+      parts.push(`<section class="diffsec"><div class="diffhead"><h4>成绩</h4><span>${total} 处变化</span></div>${rows.join("")}${more(hidden)}</section>`);
     }
 
     return parts.join("");

@@ -77,4 +77,35 @@ const many = Array.from({ length: 9 }, (_, i) => course({ course: "课程" + i, 
 const manyHtml = D.render({ schedule: { added: many.map((c) => ({ course: c.course, slot: "", place: "", teacher: "", weeks: "" })), removed: [], changed: [] } }, esc);
 assert.ok(manyHtml.includes("还有 3 项未展开"), "超过 6 项给出折叠提示");
 
+// 分类各自未超上限时，即使合计超过 6 项也不应误报未展开
+const mixedNoTrunc = D.render({
+  schedule: {
+    added: Array.from({ length: 4 }, (_, i) => ({ course: "新" + i, slot: "", place: "", teacher: "", weeks: "" })),
+    removed: Array.from({ length: 4 }, (_, i) => ({ course: "旧" + i, slot: "", place: "", teacher: "", weeks: "" })),
+    changed: [],
+  },
+}, esc);
+assert.ok(!mixedNoTrunc.includes("未展开"), "4 新增 + 4 删除已全部渲染，不应提示未展开");
+
+// 8 新增 + 2 删除：新增实际截断 2 项，删除全部展示，应提示还有 2 项未展开
+const mixedTrunc = D.render({
+  schedule: {
+    added: Array.from({ length: 8 }, (_, i) => ({ course: "新" + i, slot: "", place: "", teacher: "", weeks: "" })),
+    removed: Array.from({ length: 2 }, (_, i) => ({ course: "旧" + i, slot: "", place: "", teacher: "", weeks: "" })),
+    changed: [],
+  },
+}, esc);
+assert.ok(mixedTrunc.includes("还有 2 项未展开"), "8 新增 + 2 删除应提示还有 2 项未展开");
+
+// 成绩分区：gpa + rank + 6 新成绩全部展示，不应误报未展开
+const gradesNoTrunc = D.render({
+  grades: {
+    gpa: { from: "4.10", to: "4.20" },
+    rank: { from: "5", to: "4" },
+    added: Array.from({ length: 6 }, (_, i) => ({ course: "课" + i, term: "", score: "90", gpa: "4.0", credit: "2" })),
+    changed: [],
+  },
+}, esc);
+assert.ok(!gradesNoTrunc.includes("未展开"), "成绩分区 2 摘要 + 6 新成绩已全部渲染，不应提示未展开");
+
 console.log("diff tests passed");

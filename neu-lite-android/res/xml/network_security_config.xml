@@ -8,5 +8,6 @@
     </base-config>
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">personal.neu.edu.cn</domain>
+        <domain includeSubdomains="true">ipgw.neu.edu.cn</domain>
     </domain-config>
 </network-security-config>

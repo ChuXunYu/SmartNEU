@@ -4,28 +4,155 @@ from __future__ import annotations
 import datetime as dt
 
 
-def overview() -> dict:
+CURRENT_TERM = "2026-2027-1"
+CURRENT_WEEK = 9
+
+TERMS = [
+    {"code": "2026-2027-2", "name": "2026-2027学年春季学期", "current": False},
+    {"code": "2026-2027-1", "name": "2026-2027学年秋季学期", "current": True},
+    {"code": "2025-2026-2", "name": "2025-2026学年春季学期", "current": False},
+]
+
+_COURSES_BY_TERM = {
+    "2026-2027-1": [
+        {
+            "course": "高等数学 A", "teacher": "张老师", "place": "何世礼教学馆 201",
+            "day": 1, "begin_section": 1, "end_section": 2, "begin": "08:00", "end": "09:40",
+            "weeks": list(range(1, 17)), "weeks_text": "1-16周[理论]/张老师[主讲]",
+            "arranged": True, "color": "",
+        },
+        {
+            "course": "高等数学 A", "teacher": "张老师", "place": "何世礼教学馆 201",
+            "day": 3, "begin_section": 1, "end_section": 2, "begin": "08:00", "end": "09:40",
+            "weeks": list(range(1, 17)), "weeks_text": "1-16周[理论]/张老师[主讲]",
+            "arranged": True, "color": "",
+        },
+        {
+            "course": "高等数学 A", "teacher": "张老师", "place": "何世礼教学馆 201",
+            "day": 5, "begin_section": 1, "end_section": 2, "begin": "08:00", "end": "09:40",
+            "weeks": list(range(1, 17)), "weeks_text": "1-16周[理论]/张老师[主讲]",
+            "arranged": True, "color": "",
+        },
+        {
+            "course": "大学物理实验", "teacher": "李老师", "place": "实验楼 B302",
+            "day": 2, "begin_section": 5, "end_section": 6, "begin": "14:00", "end": "16:00",
+            "weeks": [1, 3, 5, 7, 9, 11, 13, 15], "weeks_text": "1-15周(单)/李老师[主讲]",
+            "arranged": True, "color": "",
+        },
+        {
+            "course": "大学物理实验", "teacher": "李老师", "place": "实验楼 B302",
+            "day": 4, "begin_section": 5, "end_section": 6, "begin": "14:00", "end": "16:00",
+            "weeks": [1, 3, 5, 7, 9, 11, 13, 15], "weeks_text": "1-15周(单)/李老师[主讲]",
+            "arranged": True, "color": "",
+        },
+    ],
+    "2025-2026-2": [
+        {
+            "course": "数据结构", "teacher": "王老师", "place": "建筑学馆 A102",
+            "day": 2, "begin_section": 1, "end_section": 2, "begin": "08:30", "end": "10:10",
+            "weeks": list(range(1, 17)), "weeks_text": "1-16周[理论]/王老师[主讲]",
+            "arranged": True, "color": "",
+        },
+        {
+            "course": "线性代数", "teacher": "赵老师", "place": "机电学馆 304",
+            "day": 4, "begin_section": 3, "end_section": 4, "begin": "10:30", "end": "12:10",
+            "weeks": list(range(1, 13)), "weeks_text": "1-12周[理论]/赵老师[主讲]",
+            "arranged": True, "color": "",
+        },
+    ],
+    "2026-2027-2": [
+        {
+            "course": "操作系统", "teacher": "陈老师", "place": "信息学馆 B204",
+            "day": 1, "begin_section": 3, "end_section": 4, "begin": "10:30", "end": "12:10",
+            "weeks": list(range(1, 17)), "weeks_text": "1-16周[理论]/陈老师[主讲]",
+            "arranged": True, "color": "",
+        },
+        {
+            "course": "计算机网络", "teacher": "刘老师", "place": "信息学馆 A301",
+            "day": 3, "begin_section": 5, "end_section": 6, "begin": "14:00", "end": "15:40",
+            "weeks": list(range(1, 17)), "weeks_text": "1-16周[理论]/刘老师[主讲]",
+            "arranged": True, "color": "",
+        },
+    ],
+}
+
+
+def _by_term() -> dict:
+    return {
+        t["code"]: {
+            "term": t["code"],
+            "term_name": t["name"],
+            "courses": _COURSES_BY_TERM.get(t["code"], []),
+        }
+        for t in TERMS
+    }
+
+
+def schedule(start: str | None = None, term: str | None = None, week: int | None = None) -> dict:
     today = dt.date.today()
-    monday = today - dt.timedelta(days=(today.weekday() + 1) % 7)  # 周日为一周第一天
+    anchor = dt.date.fromisoformat(start) if start else today
+    sunday = anchor - dt.timedelta(days=(anchor.weekday() + 1) % 7)  # 周日为一周第一天
+    target_term = (term or CURRENT_TERM).strip()
+    matched = next((t for t in TERMS if t["code"] == target_term), TERMS[1])
+    target_term = matched["code"]
+    target_name = matched["name"]
+    is_current = target_term == CURRENT_TERM
+    courses = _COURSES_BY_TERM.get(target_term, [])
+    if week is not None and int(week) > 0:
+        label_week = int(week)
+    elif is_current:
+        this_sunday = today - dt.timedelta(days=(today.weekday() + 1) % 7)
+        label_week = CURRENT_WEEK + (sunday - this_sunday).days // 7
+    else:
+        all_weeks = [w for c in courses for w in (c.get("weeks") or []) if w > 0]
+        label_week = min(all_weeks) if all_weeks else 1
     days = []
     for i in range(7):
-        d = monday + dt.timedelta(days=i)
+        d = sunday + dt.timedelta(days=i)
+        col_day = 7 if i == 0 else i
         items = []
-        if i in (1, 2, 3, 4, 5):
-            items.append({"title": "高等数学 A", "start": f"{d}T08:00:00", "end": f"{d}T09:40:00",
-                          "location": "何世礼教学馆 201", "desc": "1-16周", "all_day": False})
-            if i in (2, 4):
-                items.append({"title": "大学物理实验", "start": f"{d}T14:00:00", "end": f"{d}T16:00:00",
-                              "location": "实验楼 B302", "desc": "单周", "all_day": False})
+        for c in courses:
+            if not c.get("arranged") or c.get("day") != col_day:
+                continue
+            if label_week not in (c.get("weeks") or []):
+                continue
+            items.append({
+                "title": c["course"],
+                "start": f"{d.isoformat()}T{c['begin']}:00",
+                "end": f"{d.isoformat()}T{c['end']}:00",
+                "location": c["place"],
+                "desc": c["weeks_text"],
+                "teacher": c.get("teacher", ""),
+                "sections": f"{c['begin_section']}-{c['end_section']}",
+                "color": c.get("color", ""),
+                "all_day": False,
+            })
         days.append({"date": d.isoformat(), "weekday": i, "items": items})
+    return {
+        "start": sunday.isoformat(),
+        "end": (sunday + dt.timedelta(days=6)).isoformat(),
+        "week": label_week,
+        "current_week": CURRENT_WEEK,
+        "term": target_term,
+        "term_name": target_name,
+        "current_term": CURRENT_TERM,
+        "is_current_term": is_current,
+        "terms": list(TERMS),
+        "days": days,
+        "events": sum((d["items"] for d in days), []),
+        "courses": courses,
+        "by_term": _by_term(),
+    }
+
+
+def overview() -> dict:
+    sched = schedule()
     return {
         "demo": True,
         "profile": {"username": "20230001", "name": "示例同学", "xgh": "20230001",
                     "role": "本科生", "role_type": "2002", "depart": "计算机科学与工程学院"},
         "session": {"logged_in": True, "imei": "demo-imei", "checked": True},
-        "schedule": {"start": monday.isoformat(), "end": (monday + dt.timedelta(days=6)).isoformat(),
-                     "week": 9, "current_week": 9,
-                     "days": days, "events": sum((d["items"] for d in days), [])},
+        "schedule": sched,
         "exams": {"status": "ok", "note": "演示数据",
                   "items": [
                       {"course": "高等数学 A", "time": "2026-11-05 09:00-11:00", "place": "何世礼 201", "seat": "A-023"},

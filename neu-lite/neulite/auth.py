@@ -17,13 +17,15 @@ class Auth:
     def __init__(self, st, sess: ApiSession):
         self.st = st
         self.s = sess
+        self._pending_username = ""
+        self._pending_remember = False
 
     # ---- 登录 ------------------------------------------------------------
     def login(self, username: str, password: str, remember: bool = False,
               sms_code: str | None = None, trust_device: bool = False) -> dict:
         res = self.s.post(config.COMMIT, {
             "username": username,
-            "password_removed": None,
+            "password": password,
             "imei": self.st.imei,
             "mobile_type": "android",
         })
@@ -42,6 +44,8 @@ class Auth:
             return {"status": "ok", "profile": self.st.profile}
         if code == "3":
             self.st.temp_token = str(d.get("login_result") or "")
+            self._pending_username = username
+            self._pending_remember = bool(remember)
             state_mod.save(self.st)
             if sms_code:
                 return self.verify_sms(sms_code, trust_device)
@@ -67,7 +71,16 @@ class Auth:
         d = res.get("d") or {}
         if str(d.get("login_code", "")) != "1":
             raise ApiError(str(d.get("login_code") or -1), str(res.get("m") or "验证失败"))
-        self._apply_login(d, self.st.profile.get("username", ""))
+        username = self._pending_username or self.st.profile.get("username", "")
+        self._apply_login(d, username)
+        if self._pending_remember:
+            self.st.remember = {"username": username,
+                                "name": self.st.profile.get("name", ""),
+                                "xgh": self.st.profile.get("xgh", "")}
+        else:
+            self.st.remember = {}
+        self._pending_username = ""
+        self._pending_remember = False
         self.st.temp_token = ""
         state_mod.save(self.st)
         return {"status": "ok", "profile": self.st.profile}

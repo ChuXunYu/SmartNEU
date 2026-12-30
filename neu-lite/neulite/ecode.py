@@ -29,7 +29,7 @@ def _base(sess) -> str:
         raise RuntimeError("e码通登录失败（WebVPN 票据）")
     sess.raw_get(base + "/ecode/api/sso/login?redirect_to=/ecode&ticket=" + quote(t, safe=""),
                  allow_redirects=True, timeout=30)
-    return base
+    return base + "/ecode"
 
 
 def fetch(sess) -> dict:

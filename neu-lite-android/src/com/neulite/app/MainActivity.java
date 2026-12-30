@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
     private static final int MAX_ATTACH = 3;
     private static final long MAX_ATTACH_FILE = 10L * 1024 * 1024;
     private static final long MAX_ATTACH_TOTAL = 12L * 1024 * 1024;
+    private static final long MAX_IMPORT_BYTES = 16L * 1024 * 1024;
     private WebView web;
     private Api api;
     private String pendingImportPassword = "";
@@ -87,6 +88,26 @@ public class MainActivity extends Activity {
         trimWebCacheIfNeeded();
         compactExports();
         web.setWebViewClient(new WebViewClient() {
+            private boolean handleMainNav(String url) {
+                if (url == null || url.isEmpty()) return true;
+                if (url.startsWith("file:///android_asset/")) return false;
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    openExternal(url);
+                }
+                return true;
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                return handleMainNav(request == null || request.getUrl() == null ? null : request.getUrl().toString());
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleMainNav(url);
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
@@ -275,11 +296,15 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ CSV 导出
     public String exportCsv(String kind) {
+        return exportCsv(kind, null);
+    }
+
+    public String exportCsv(String kind, String term) {
         try {
             boolean exams = "exams".equals(kind);
-            String csv = exams ? api.examsCsv() : api.timetableCsv();
+            String csv = exams ? api.examsCsv() : api.timetableCsv(term);
             String folder = exams ? "考试" : "课表";
-            String base = exams ? "考试安排" : api.scheduleFileName();
+            String base = exams ? "考试安排" : api.scheduleFileName(term);
             return writeDownload(folder, base, "csv", "text/csv", csv.getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             return "ERR:" + e.getMessage();
@@ -462,7 +487,10 @@ public class MainActivity extends Activity {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > MAX_IMPORT_BYTES) throw new Exception("导入文件不能超过 16MB");
+            }
             byte[] bytes = out.toByteArray();
             if (CryptoBox.isEncrypted(bytes)) {
                 if (pendingImportPassword.isEmpty()) throw new Exception("这是加密备份，请输入导出时设置的密码");

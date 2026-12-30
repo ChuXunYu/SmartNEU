@@ -61,85 +61,108 @@ final class SmtpClient {
         throw last == null ? new Exception("SMTP 连接失败") : last;
     }
 
+    private static String sanitizeAddr(String s, String label) throws Exception {
+        String v = s == null ? "" : s.trim();
+        if (v.isEmpty()) throw new Exception("SMTP " + label + " 不能为空");
+        if (v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('<') >= 0 || v.indexOf('>') >= 0) {
+            throw new Exception("SMTP " + label + " 含非法字符");
+        }
+        return v;
+    }
+
+    private static String sanitizeHeader(String s) {
+        if (s == null) return "";
+        return s.replace("\r", " ").replace("\n", " ").trim();
+    }
+
     private static void sendOne(String host, int port, String mode, String from, String password,
                                 String to, String subject, String body, List<Attachment> attachments) throws Exception {
-        Socket socket = new Socket();
-        socket.connect(new InetSocketAddress(host, port), 12000);
-        socket.setSoTimeout(60000);
-        if ("ssl".equals(mode)) socket = wrapTls(socket, host, port);
+        from = sanitizeAddr(from, "发件人");
+        to = sanitizeAddr(to, "收件人");
+        subject = sanitizeHeader(subject);
+        Socket socket = null;
+        try {
+            socket = new Socket();
+            socket.connect(new InetSocketAddress(host, port), 12000);
+            socket.setSoTimeout(60000);
+            if ("ssl".equals(mode)) socket = wrapTls(socket, host, port);
 
-        BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-        OutputStream out = socket.getOutputStream();
+            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            OutputStream out = socket.getOutputStream();
 
-        expect(in, 220);
-        write(out, "EHLO neu-lite\r\n");
-        String ehlo = read(in); // 250 multi-line
-        if (!ehlo.startsWith("250")) throw new Exception("SMTP EHLO: " + ehlo);
-
-        if ("starttls".equals(mode)) {
-            if (!ehlo.toUpperCase(Locale.US).contains("STARTTLS")) throw new Exception("SMTP 不支持 STARTTLS");
-            write(out, "STARTTLS\r\n");
             expect(in, 220);
-            socket = wrapTls(socket, host, port);
-            in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-            out = socket.getOutputStream();
             write(out, "EHLO neu-lite\r\n");
-            ehlo = read(in);
-            if (!ehlo.startsWith("250")) throw new Exception("SMTP EHLO(TLS): " + ehlo);
-        }
+            String ehlo = read(in); // 250 multi-line
+            if (!ehlo.startsWith("250")) throw new Exception("SMTP EHLO: " + ehlo);
 
-        write(out, "AUTH LOGIN\r\n");
-        expect(in, 334);
-        write(out, Base64.encodeToString(from.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP) + "\r\n");
-        expect(in, 334);
-        write(out, Base64.encodeToString(password.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP) + "\r\n");
-        expect(in, 235);
-
-        write(out, "MAIL FROM:<" + from + ">\r\n");
-        expect(in, 250);
-        write(out, "RCPT TO:<" + to + ">\r\n");
-        expect(in, 250);
-        write(out, "DATA\r\n");
-        expect(in, 354);
-
-        String date = new SimpleDateFormat("EEE, d MMM yyyy HH:mm:ss Z", Locale.US).format(new Date());
-        String head = "From: " + mime("日在NEU") + " <" + from + ">\r\n"
-                + "To: <" + to + ">\r\n"
-                + "Subject: " + mime(subject) + "\r\n"
-                + "Date: " + date + "\r\n"
-                + "MIME-Version: 1.0\r\n";
-        boolean hasAttach = attachments != null && !attachments.isEmpty();
-        String msg;
-        if (!hasAttach) {
-            msg = head + "Content-Type: text/plain; charset=UTF-8\r\n"
-                    + "Content-Transfer-Encoding: base64\r\n\r\n"
-                    + wrapBase64(Base64.encodeToString(body.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP))
-                    + "\r\n.\r\n";
-        } else {
-            String boundary = "----neu-lite-" + System.currentTimeMillis();
-            StringBuilder b = new StringBuilder(head)
-                    .append("Content-Type: multipart/mixed; boundary=\"").append(boundary).append("\"\r\n\r\n")
-                    .append("--").append(boundary).append("\r\n")
-                    .append("Content-Type: text/plain; charset=UTF-8\r\n")
-                    .append("Content-Transfer-Encoding: base64\r\n\r\n")
-                    .append(wrapBase64(Base64.encodeToString(body.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP)))
-                    .append("\r\n");
-            for (Attachment a : attachments) {
-                String name = mime(a.name == null ? "attachment" : a.name.replaceAll("[\\r\\n\"]", "_"));
-                String type = a.type == null || a.type.isEmpty() ? "application/octet-stream" : a.type;
-                b.append("--").append(boundary).append("\r\n")
-                        .append("Content-Type: ").append(type).append("; name=\"").append(name).append("\"\r\n")
-                        .append("Content-Transfer-Encoding: base64\r\n")
-                        .append("Content-Disposition: attachment; filename=\"").append(name).append("\"\r\n\r\n")
-                        .append(wrapBase64(Base64.encodeToString(a.data, Base64.NO_WRAP))).append("\r\n");
+            if ("starttls".equals(mode)) {
+                if (!ehlo.toUpperCase(Locale.US).contains("STARTTLS")) throw new Exception("SMTP 不支持 STARTTLS");
+                write(out, "STARTTLS\r\n");
+                expect(in, 220);
+                socket = wrapTls(socket, host, port);
+                in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                out = socket.getOutputStream();
+                write(out, "EHLO neu-lite\r\n");
+                ehlo = read(in);
+                if (!ehlo.startsWith("250")) throw new Exception("SMTP EHLO(TLS): " + ehlo);
             }
-            b.append("--").append(boundary).append("--\r\n");
-            msg = b.toString();
+
+            write(out, "AUTH LOGIN\r\n");
+            expect(in, 334);
+            write(out, Base64.encodeToString(from.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP) + "\r\n");
+            expect(in, 334);
+            write(out, Base64.encodeToString(password.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP) + "\r\n");
+            expect(in, 235);
+
+            write(out, "MAIL FROM:<" + from + ">\r\n");
+            expect(in, 250);
+            write(out, "RCPT TO:<" + to + ">\r\n");
+            expect(in, 250);
+            write(out, "DATA\r\n");
+            expect(in, 354);
+
+            String date = new SimpleDateFormat("EEE, d MMM yyyy HH:mm:ss Z", Locale.US).format(new Date());
+            String head = "From: " + mime("日在NEU") + " <" + from + ">\r\n"
+                    + "To: <" + to + ">\r\n"
+                    + "Subject: " + mime(subject) + "\r\n"
+                    + "Date: " + date + "\r\n"
+                    + "MIME-Version: 1.0\r\n";
+            boolean hasAttach = attachments != null && !attachments.isEmpty();
+            String msg;
+            if (!hasAttach) {
+                msg = head + "Content-Type: text/plain; charset=UTF-8\r\n"
+                        + "Content-Transfer-Encoding: base64\r\n\r\n"
+                        + wrapBase64(Base64.encodeToString(body.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP))
+                        + "\r\n.\r\n";
+            } else {
+                String boundary = "----neu-lite-" + System.currentTimeMillis();
+                StringBuilder b = new StringBuilder(head)
+                        .append("Content-Type: multipart/mixed; boundary=\"").append(boundary).append("\"\r\n\r\n")
+                        .append("--").append(boundary).append("\r\n")
+                        .append("Content-Type: text/plain; charset=UTF-8\r\n")
+                        .append("Content-Transfer-Encoding: base64\r\n\r\n")
+                        .append(wrapBase64(Base64.encodeToString(body.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP)))
+                        .append("\r\n");
+                for (Attachment a : attachments) {
+                    String name = mime(a.name == null ? "attachment" : a.name.replaceAll("[\\r\\n\"]", "_"));
+                    String type = a.type == null || a.type.isEmpty() ? "application/octet-stream" : sanitizeHeader(a.type);
+                    b.append("--").append(boundary).append("\r\n")
+                            .append("Content-Type: ").append(type).append("; name=\"").append(name).append("\"\r\n")
+                            .append("Content-Transfer-Encoding: base64\r\n")
+                            .append("Content-Disposition: attachment; filename=\"").append(name).append("\"\r\n\r\n")
+                            .append(wrapBase64(Base64.encodeToString(a.data, Base64.NO_WRAP))).append("\r\n");
+                }
+                b.append("--").append(boundary).append("--\r\n.\r\n");
+                msg = b.toString();
+            }
+            write(out, msg);
+            expect(in, 250);
+            write(out, "QUIT\r\n");
+        } finally {
+            if (socket != null) {
+                try { socket.close(); } catch (Exception ignored) {}
+            }
         }
-        write(out, msg);
-        expect(in, 250);
-        write(out, "QUIT\r\n");
-        socket.close();
     }
 
     private static Socket wrapTls(Socket plain, String host, int port) throws Exception {

@@ -47,7 +47,7 @@ fi
 echo "[4/4] Waiting for latest GitHub Actions run..."
 sleep 3
 
-RUN_ID="$(gh run list --limit 1 --json databaseId -q '.[0].databaseId' || true)"
+RUN_ID="$(gh run list --branch "$BRANCH" --limit 1 --json databaseId -q '.[0].databaseId' || true)"
 if [ -z "$RUN_ID" ]; then
     echo "No workflow run found yet. Run 'gh run watch' manually."
     exit 0

@@ -16,7 +16,19 @@ public class Bridge {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     // 邮箱列表/正文单独排队，避免 27 封正文预取阻塞总览、课表、网费等主请求
     private final ExecutorService mailWorker = Executors.newSingleThreadExecutor();
-    private final ConcurrentHashMap<String, String> results = new ConcurrentHashMap<>();
+    private static final long RESULT_TTL_MS = 60_000L;
+    private static final int RESULT_MAX_SIZE = 128;
+
+    private static final class AsyncResult {
+        final String json;
+        final long createdAt;
+        AsyncResult(String json, long createdAt) {
+            this.json = json;
+            this.createdAt = createdAt;
+        }
+    }
+
+    private final ConcurrentHashMap<String, AsyncResult> results = new ConcurrentHashMap<>();
 
     public Bridge(MainActivity act, Api api) {
         this.act = act;
@@ -48,8 +60,7 @@ public class Bridge {
     }
 
     /**
-     * 异步调用：立刻返回，网络请求在工作线程执行，完成后通过
-     * window.__neuAsync(id, json) 回调 JS。JS 线程全程不被阻塞。
+     * 异步调用：立刻返回，网络请求在工作线程执行，完成后 JS 轮询 poll(id) 取回结果。
      */
     @JavascriptInterface
     public void callAsync(String action, String payload, String id) {
@@ -64,7 +75,10 @@ public class Bridge {
             } catch (Throwable t) {
                 out = err(t.getMessage());
             }
-            if (!requestId.isEmpty()) results.put(requestId, out);
+            if (!requestId.isEmpty()) {
+                pruneResults();
+                results.put(requestId, new AsyncResult(out, System.currentTimeMillis()));
+            }
         });
     }
 
@@ -72,8 +86,27 @@ public class Bridge {
     @JavascriptInterface
     public String poll(String id) {
         if (id == null) return "";
-        String v = results.remove(id);
-        return v == null ? "" : v;
+        AsyncResult v = results.remove(id);
+        if (v == null) return "";
+        if (System.currentTimeMillis() - v.createdAt > RESULT_TTL_MS) return "";
+        return v.json;
+    }
+
+    private void pruneResults() {
+        long now = System.currentTimeMillis();
+        results.entrySet().removeIf(e -> now - e.getValue().createdAt > RESULT_TTL_MS);
+        while (results.size() >= RESULT_MAX_SIZE) {
+            String oldestKey = null;
+            long oldestAt = Long.MAX_VALUE;
+            for (java.util.Map.Entry<String, AsyncResult> e : results.entrySet()) {
+                if (e.getValue().createdAt < oldestAt) {
+                    oldestAt = e.getValue().createdAt;
+                    oldestKey = e.getKey();
+                }
+            }
+            if (oldestKey == null) break;
+            results.remove(oldestKey);
+        }
     }
 
     private String run(String action, JSONObject p) {
@@ -192,7 +225,22 @@ public class Bridge {
                 return act.runBindStatus().toString();
             case "schedule": {
                 String start = p.optString("start", "");
-                return api.schedule(start.isEmpty() ? null : start).toString();
+                String term = p.optString("term", "");
+                int week = p.optInt("week", 0);
+                return api.schedule(start.isEmpty() ? null : start,
+                        term.isEmpty() ? null : term, week).toString();
+            }
+            case "exportCsv": {
+                String kind = p.optString("kind", "timetable");
+                String term = p.optString("term", "");
+                String path = act.exportCsv(kind, term.isEmpty() ? null : term);
+                if (path != null && path.startsWith("ERR:")) {
+                    throw new Api.ApiException(-1, path.substring(4));
+                }
+                JSONObject o = new JSONObject();
+                o.put("status", "ok");
+                o.put("path", path == null ? "" : path);
+                return o.toString();
             }
             case "net": {
                 JSONArray cards = api.cards();
@@ -220,6 +268,8 @@ public class Bridge {
                 o.put("url", t);
                 return o.toString();
             }
+            case "clearWebCache":
+                return clearWebCache();
             case "check":
                 return api.validateSession().toString();
             default:
@@ -239,7 +289,12 @@ public class Bridge {
 
     @JavascriptInterface
     public String exportCsv(String kind) {
-        return act.exportCsv(kind);
+        return act.exportCsv(kind, null);
+    }
+
+    @JavascriptInterface
+    public String exportCsvForTerm(String kind, String term) {
+        return act.exportCsv(kind, term);
     }
 
     @JavascriptInterface

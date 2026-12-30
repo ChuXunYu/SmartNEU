@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import mimetypes
 import os
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -55,14 +56,15 @@ class Ctx:
             "demo": self.demo,
         }
 
-    def schedule(self, start: str | None = None) -> dict:
+    def schedule(self, start: str | None = None, term: str | None = None,
+                 week: int | None = None) -> dict:
         if self.demo:
-            return mock.overview()["schedule"]
+            return mock.schedule(start=start, term=term, week=week)
         anchor = dt.date.fromisoformat(start) if start else None
         if self.st.ticket:
             try:
                 if self.jwxt.ensure():
-                    return self.jwxt.week_events(anchor)
+                    return self.jwxt.week_events(anchor, term=term or None, week=week)
             except Exception:
                 pass
         return self.portal.schedule(anchor)
@@ -231,6 +233,14 @@ class Ctx:
             j = {"status": "need_login", "note": str(e)}
         except Exception as e:
             j = {"status": "error", "note": str(e)}
+        if j["status"] == "ok" and isinstance(out.get("schedule"), dict) and "error" not in out["schedule"]:
+            try:
+                extra_terms = [x.get("term", "") for x in exam_items + grade_items if x.get("term")]
+                terms_list, by_term = self.jwxt.multi_timetables(max_terms=6, extra_terms=extra_terms)
+                out["schedule"]["terms"] = terms_list
+                out["schedule"]["by_term"] = by_term
+            except Exception:
+                pass
         deep = []
         try:
             deep = self.portal.deep_links()
@@ -257,9 +267,15 @@ def json_bytes(obj) -> bytes:
     return json.dumps(obj, ensure_ascii=False).encode("utf-8")
 
 
+def _safe_filename_part(text: str) -> str:
+    return re.sub(r'[\\/:*?"<>|\s]+', "_", str(text or "").strip())
+
+
 class Handler(BaseHTTPRequestHandler):
     ctx: Ctx = None
     server_version = "neu-lite/0.1"
+    MAX_BODY_BYTES = 16 * 1024 * 1024
+    ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
     def log_message(self, fmt, *args):
         pass
@@ -294,13 +310,42 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _read_json(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
-        if not n:
+        raw_len = self.headers.get("Content-Length")
+        if not raw_len:
+            return {}
+        try:
+            n = int(raw_len)
+        except ValueError:
+            raise ValueError("无效的 Content-Length")
+        if n < 0 or n > self.MAX_BODY_BYTES:
+            raise ValueError("请求体过大")
+        if n == 0:
             return {}
         try:
             return json.loads(self.rfile.read(n).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return {}
+
+    def _local_request_allowed(self) -> bool:
+        host_hdr = (self.headers.get("Host") or "").strip()
+        if host_hdr:
+            try:
+                host = (urlparse("http://" + host_hdr).hostname or "").lower()
+            except ValueError:
+                return False
+            if host not in self.ALLOWED_HOSTS:
+                return False
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            if origin == "null":
+                return False
+            try:
+                ohost = (urlparse(origin).hostname or "").lower()
+            except ValueError:
+                return False
+            if ohost not in self.ALLOWED_HOSTS:
+                return False
+        return True
 
     @staticmethod
     def _sso_allowed(target: str | None) -> bool:
@@ -315,8 +360,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, path: str):
         rel = path.lstrip("/") or "index.html"
-        full = os.path.abspath(os.path.join(config.WEB_DIR, rel))
-        if not full.startswith(os.path.abspath(config.WEB_DIR)) or not os.path.isfile(full):
+        web_root = os.path.abspath(config.WEB_DIR)
+        full = os.path.abspath(os.path.join(web_root, rel))
+        try:
+            in_root = os.path.commonpath([web_root, full]) == web_root
+        except ValueError:
+            in_root = False
+        if not in_root or not os.path.isfile(full):
             return self._send(404, b"not found", "text/plain; charset=utf-8")
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         with open(full, "rb") as f:
@@ -327,14 +377,21 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         p = u.path
+        if not p.startswith("/api/") and p != "/sso":
+            return self._static(p)
         try:
+            if p == "/api/export" and not self._local_request_allowed():
+                return self._json({"error": "拒绝跨站或非法 Host 请求"}, 403)
             with self.ctx.lock:
                 if p == "/api/session":
                     return self._json(self.ctx.session_info())
                 if p == "/api/overview":
                     return self._json(self.ctx.overview(probe=q.get("probe") == "1"))
                 if p == "/api/schedule":
-                    return self._json(self.ctx.schedule(q.get("start")))
+                    term_q = (q.get("term") or "").strip() or None
+                    week_raw = (q.get("week") or "").strip()
+                    week_q = int(week_raw) if week_raw.isdigit() and int(week_raw) > 0 else None
+                    return self._json(self.ctx.schedule(q.get("start"), term=term_q, week=week_q))
                 if p == "/api/net":
                     return self._json(self.ctx.net_info())
                 if p == "/api/ipgw":
@@ -371,10 +428,15 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/export/timetable.csv":
                     if self.ctx.demo:
                         return self._json({"error": "演示模式不导出"}, 400)
-                    tt = self.ctx.jwxt.timetable()
+                    term_q = (q.get("term") or "").strip() or None
+                    tt = self.ctx.jwxt.timetable(term=term_q)
                     body = exports.timetable_csv(tt.get("courses") or [], tt.get("term_name", ""))
                     profile = self.ctx.st.profile or {}
                     base = (str(profile.get("name") or "") + str(profile.get("xgh") or "")).strip() or "课表"
+                    if term_q:
+                        safe_term = _safe_filename_part(term_q)
+                        if safe_term:
+                            base = f"{base}-{safe_term}"
                     return self._file(body, base + ".csv", "text/csv; charset=utf-8")
                 if p == "/sso":
                     target = q.get("url") or config.SSO_SERVICES.get(q.get("target", ""))
@@ -400,14 +462,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"url": self.ctx.jwxt.sso_login_url(target)})
                 if p.startswith("/api/"):
                     return self._json({"error": "not found"}, 404)
-                return self._static(p)
         except Exception as e:  # noqa: BLE001
             return self._json({"error": str(e)}, 500)
 
     def do_POST(self):
         u = urlparse(self.path)
         p = u.path
-        body = self._read_json()
+        if not self._local_request_allowed():
+            return self._json({"error": "拒绝跨站或非法 Host 请求"}, 403)
+        try:
+            body = self._read_json()
+        except ValueError as e:
+            return self._json({"error": str(e)}, 400)
         try:
             with self.ctx.lock:
                 if p == "/api/login":
@@ -444,12 +510,14 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception as e:
                         return self._json({"error": str(e)}, 400)
                 if p == "/api/import":
-                    st = state_mod.import_bytes(json_bytes(body).encode())
+                    st = state_mod.import_bytes(json_bytes(body))
                     state_mod.save(st)
                     self.ctx.reload()
                     return self._json({"status": "ok", "profile": st.profile})
                 if p == "/api/net/url":
-                    url = str(body.get("url") or "")
+                    url = str(body.get("url") or "").strip()
+                    if url and not self._sso_allowed(url):
+                        return self._json({"error": "仅允许 https://*.neu.edu.cn 域名"}, 400)
                     self.ctx.st.endpoints.setdefault("netfee", {})["url"] = url
                     state_mod.save(self.ctx.st)
                     return self._json({"status": "ok"})

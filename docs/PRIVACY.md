@@ -15,7 +15,8 @@
 | --- | --- | --- | --- |
 | 登录 ticket / Cookie | `SharedPreferences("neu")` | 应用私有 | 直到退出登录或清除数据 |
 | 展示用账号信息 | 同上 | 应用私有 | 同上 |
-| SMTP 专用密码 | `SharedPreferences("neu-lite-secure")` | Android Keystore AES-GCM | 直到用户清除 |
+| 登录密码（仅勾选“记住账号密码”时） | `SharedPreferences("neu-lite-secure")` | Android Keystore AES-GCM | 直到取消记住或清除数据 |
+| SMTP 专用密码 | 同上 | Android Keystore AES-GCM | 直到用户清除 |
 | 校园乐跑链接 | 同上 | Android Keystore AES-GCM | 直到链接失效或清除 |
 | 课表/成绩等缓存 | WebView `localStorage` | 应用私有 | 单一键覆盖，随刷新更新 |
 | 邮箱正文缓存 | WebView `localStorage` | 应用私有 | 上限约 1 MB / 30 封 |
@@ -36,7 +37,7 @@
 
 ## 不会保存的数据
 
-- 校园账号密码明文（Android 端仅保存 SMTP 专用密码与乐跑链接；桌面端不保存密码）；
+- 任何明文存储的校园账号密码（Android 端仅在用户勾选“记住账号密码”时用 Android Keystore AES-GCM 加密保存，同时加密保存 SMTP 专用密码与乐跑链接；桌面端不保存密码）；
 - 短信验证码；
 - 支付密码 / 银行卡信息；
 - 邮箱正文的长期归档；

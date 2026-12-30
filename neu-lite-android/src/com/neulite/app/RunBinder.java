@@ -173,9 +173,17 @@ final class RunBinder {
         }
     }
 
+    private static String safeUrl(String url) {
+        if (url == null) return "";
+        int q = url.indexOf('?');
+        int h = url.indexOf('#');
+        int cut = q < 0 ? h : (h < 0 ? q : Math.min(q, h));
+        return cut >= 0 ? url.substring(0, cut) : url;
+    }
+
     private void inspect(String url) {
         if (done || url == null) return;
-        Log.d("RunBinder", "url=" + url + " step=" + step + " vpn=" + vpnOnly);
+        Log.d("RunBinder", "url=" + safeUrl(url) + " step=" + step + " vpn=" + vpnOnly);
         boolean runPage = url.contains("tybzhtypt.neu.edu.cn") || url.contains("bdlp_h5_fitness_test");
         if (runPage && url.contains("token=") && url.contains("sign=")) {
             try {

@@ -862,7 +862,7 @@ body.card-mode #panel-card .section-head{margin:10px 0 8px}
 .examgroup summary span{font-family:var(--serif);font-size:13px;font-weight:600;letter-spacing:2px}
 .examgroup summary i{font-style:normal;font-size:9px;color:var(--muted);letter-spacing:1px}
 .examgroup summary b{font-weight:400;font-size:0;margin-left:auto;color:var(--red)}
-.examgroup summary b::after{content:"展开";display:inline-block;font-size:11px;line-height:1.2;letter-spacing:1.2px;padding:6px 12px;border:1px solid var(--line);background:var(--paper2);color:var(--red)}
+.examgroup summary b::after{content:"展开";display:inline-block;font-size:11px;line-height:1.2;letter-spacing:1.2px;padding:6px 12px;border:1px solid var(--line);background:var(--paper-2);color:var(--red)}
 .examgroup[open] summary b::after{content:"收起"}
 .pastgroup{margin-top:18px;border-top:1px solid var(--line);padding-top:0}
 .pastgroup .exam{opacity:.62}
@@ -1240,3 +1240,290 @@ body.card-mode #panel-card .card-stage{flex:1 1 auto;min-height:0}
 .diffrow span{font-size:9px;line-height:1.7;color:var(--muted);letter-spacing:.3px;word-break:break-all;grid-column:2}
 .diffrow .diffmeta{color:var(--ink-2)}
 .diffmore{margin:8px 0 0;font-size:8.5px;color:var(--muted);letter-spacing:.4px}
+
+/* 多学期切换与分学期导出弹层 */
+.termbar{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:0 0 10px;margin:0 0 10px;border-bottom:1px solid var(--line-soft)}
+.termbtn{display:flex;align-items:center;gap:6px;min-width:0;flex:1;max-width:100%;
+  border:1px solid var(--line);background:var(--paper-2);color:var(--ink);
+  padding:6px 10px;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+.termbtn:active{background:var(--cream);border-color:var(--ink)}
+.termbtn:disabled{opacity:.55}
+.termbar-k{font-size:8.5px;letter-spacing:1.6px;color:var(--muted);white-space:nowrap;flex-shrink:0}
+.termbtn-txt{font:600 12px/1.3 var(--serif);letter-spacing:.3px;color:var(--ink);
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.termbtn .exportbadge{margin-left:2px;flex-shrink:0}
+.termcaret{font-style:normal;font-size:10px;color:var(--muted);margin-left:auto;padding-left:4px;flex-shrink:0}
+.termmeta{font-size:9px;letter-spacing:.5px;color:var(--muted);white-space:nowrap;flex-shrink:0}
+
+.exportsheet{max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px);overflow:hidden;
+  display:flex;flex-direction:column;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+.exporthint{font-size:9.5px;letter-spacing:.4px;color:var(--muted);margin:0 0 12px;line-height:1.7;flex-shrink:0}
+.exportlist{display:flex;flex-direction:column;border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+  margin-bottom:16px;max-height:46vh;max-height:46dvh;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.exportitem{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0;
+  padding:11px 8px;border:0;border-bottom:1px solid var(--line-soft);border-left:2px solid transparent;
+  background:transparent;color:var(--ink);text-align:left;cursor:pointer}
+.exportitem:last-child{border-bottom:0}
+.exportitem.on{background:var(--cream);border-left-color:var(--red)}
+.exportname{min-width:0;flex:1;display:block}
+.exportname b{font-family:var(--serif);font-size:13px;font-weight:600;letter-spacing:.4px;color:var(--ink)}
+.exportname small{display:block;font-size:9px;letter-spacing:.4px;color:var(--muted);margin-top:3px}
+.exportbadge{font-style:normal;font-family:var(--sans);font-size:8px;letter-spacing:.8px;
+  color:var(--red);border:1px solid var(--red);padding:1px 4px;margin-left:6px;vertical-align:1px}
+.exportmark{font-style:normal;font-family:var(--serif);font-size:14px;color:var(--red);width:18px;text-align:center;flex-shrink:0}
+.exportsheet .btn-primary{margin-bottom:8px;flex-shrink:0}
+.exportsheet .btn-switch{flex-shrink:0}
+
+/* ---------------- 交互手感与触控热区优化 ---------------- */
+button,a{-webkit-tap-highlight-color:transparent}
+.textbtn{padding:8px 4px;font-size:11px}
+.seg button{padding:8px 13px;font-size:11px}
+.navbtn{width:40px;height:36px;font-size:15px}
+.weekcard{padding:8px 0 0 !important}
+.weeknav{gap:10px;padding-bottom:6px}
+.weektitlebtn{display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  border:0;background:transparent;color:var(--ink);padding:4px 10px;cursor:pointer}
+.weektitlebtn:active{background:var(--cream)}
+.weekcaret{font-style:normal;font-size:10px;color:var(--muted);transform:translateY(1px)}
+.weeksubrow{display:flex;align-items:center;justify-content:center;gap:8px;height:24px;margin-top:2px}
+.weeksubrow:empty{display:none}
+#weekRange{margin-top:0}
+.weekhome{margin-top:0;border:1px solid var(--red);background:transparent;color:var(--red);
+  font-size:9px;letter-spacing:.8px;padding:3px 9px;cursor:pointer;line-height:1.2}
+.weekhome:active{background:var(--red);color:var(--paper)}
+.tg-course{border:0;font:inherit;padding:4px 3px}
+.tg-course b{-webkit-line-clamp:3;font-size:10px;line-height:1.18}
+.tg-course small{margin-top:2px;font-size:7.5px;line-height:1.15}
+
+/* 快速选周抽屉 */
+.weeksheet{padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+.weekgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:16px}
+.weekcell{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:10px 4px;border:1px solid var(--line);background:var(--paper-2);color:var(--ink);cursor:pointer}
+.weekcell b{font-family:var(--serif);font-size:15px;font-weight:600;line-height:1.1}
+.weekcell span{font-size:8px;color:var(--muted);margin-top:2px;letter-spacing:.4px}
+.weekcell.has::after{content:"";position:absolute;top:5px;right:5px;width:4px;height:4px;border-radius:50%;background:var(--red)}
+.weekcell.cur{border-color:var(--red)}
+.weekcell.cur span{color:var(--red)}
+.weekcell.on{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.weekcell.on span{color:var(--paper-3)}
+.weekcell.on.has::after{background:var(--paper)}
+.weekcell:active{opacity:.75}
+
+/* 课表顶栏与日/周胶囊切换 */
+.headmeta{margin-left:9px;font:400 10px/1 var(--sans);letter-spacing:.6px;color:var(--muted)}
+.exportbtn{border:1px solid var(--line);background:var(--paper-2);color:var(--ink-2);
+  font:11px/1 var(--sans);letter-spacing:1px;padding:7px 12px;border-radius:999px;cursor:pointer;
+  transition:border-color .15s,color .15s,background .15s}
+.exportbtn:active{border-color:var(--red);color:var(--red);background:var(--cream)}
+.termbar{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:2px 0 10px;margin:0 0 8px;border-bottom:1px solid var(--line-soft)}
+.termbtn{display:flex;align-items:center;gap:6px;min-width:0;flex:1;height:34px;
+  border:1px solid var(--line-soft);border-radius:999px;background:var(--paper-2);color:var(--ink);
+  padding:0 12px;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+.termbtn:active{background:var(--cream);border-color:var(--line)}
+.termbtn:disabled{opacity:.55}
+.termbtn-txt{font:600 12px/1 var(--serif);letter-spacing:.3px;color:var(--ink);
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.termbtn .exportbadge{margin-left:2px;flex-shrink:0}
+.termcaret{font-style:normal;font-size:10px;color:var(--muted);margin-left:auto;padding-left:4px;flex-shrink:0}
+.seg.viewseg{display:inline-flex;align-items:center;height:34px;padding:2px;margin-left:auto;
+  border:1px solid var(--line);border-radius:999px;background:var(--paper-2);flex-shrink:0}
+.seg.viewseg button{border:0;border-radius:999px;min-width:38px;height:28px;padding:0 11px;
+  background:transparent;color:var(--muted);font:500 11.5px/1 var(--serif);letter-spacing:1px;
+  cursor:pointer;transition:background .18s,color .18s,box-shadow .18s}
+.seg.viewseg button.on{background:var(--paper);color:var(--red);font-weight:600;
+  box-shadow:0 1px 3px rgba(23,20,17,.12),0 0 0 1px var(--line-soft)}
+@media (prefers-color-scheme: dark){
+  .seg.viewseg button.on{background:var(--cream);color:var(--red);box-shadow:0 1px 4px rgba(0,0,0,.35)}
+}
+
+/* 课程详情抽屉 */
+.coursesheet{padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+.coursebody{display:flex;flex-direction:column;border-top:1px solid var(--line);margin-bottom:16px}
+.courserow{display:grid;grid-template-columns:46px 1fr;gap:10px;padding:10px 2px;
+  border-bottom:1px solid var(--line-soft);align-items:baseline}
+.courserow span{font-size:9.5px;letter-spacing:1.4px;color:var(--muted)}
+.courserow b{font-family:var(--serif);font-size:13px;font-weight:500;color:var(--ink);line-height:1.5;word-break:break-word}
+
+/* ============================================================
+   全站统一视觉语言：温润宣纸 · 柔和圆角 · 胶囊控件 · 朱红点缀
+   ============================================================ */
+/* 页眉与全局胶囊按钮 */
+.seal{border-radius:8px}
+.mailbtn,.morebtn{
+  height:32px;padding:0 12px;border-radius:999px;
+  border:1px solid var(--line);background:var(--paper-2);color:var(--ink);
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  font:11px/1 var(--sans);letter-spacing:1px;cursor:pointer;
+  transition:border-color .15s,background .15s,color .15s
+}
+.mailbtn .mico{font-family:var(--serif);font-size:13px;color:var(--red);letter-spacing:0}
+.mailbtn .mtxt{font-size:10.5px;letter-spacing:1px;color:var(--ink-2)}
+.mailbtn:active,.morebtn:active{background:var(--cream);border-color:var(--red);color:var(--red)}
+.mailbtn:hover,.morebtn:hover{border-color:var(--line);background:var(--cream);color:var(--ink)}
+.mailbadge{border-radius:999px;right:-3px;top:-4px;min-width:16px;height:16px;line-height:16px;padding:0 4px}
+
+/* 通用主/次按钮与输入 */
+.btn-primary,.netpay{
+  border-radius:12px;letter-spacing:4px;font-size:14.5px;
+  transition:background .15s,transform .1s
+}
+.btn-primary:active,.netpay:active{transform:scale(.99)}
+.btn-switch,.btn-ghost{
+  border-radius:12px;background:var(--paper-2);border-color:var(--line-soft);
+  transition:background .15s,border-color .15s
+}
+.btn-switch:active,.btn-ghost:active{background:var(--cream);border-color:var(--line)}
+.quickday{border-radius:999px;background:var(--paper-2);border-color:var(--line-soft);padding:6px 12px}
+
+/* 课表导航、星期条与二维网格 */
+.navbtn{
+  border-radius:999px;background:var(--paper-2);border:1px solid var(--line-soft);
+  color:var(--ink-2);transition:background .15s,border-color .15s
+}
+.navbtn:active{background:var(--cream);border-color:var(--red);color:var(--red)}
+.weektitlebtn{border-radius:999px;padding:4px 12px}
+.weekhome{border-radius:999px;padding:3px 10px}
+.daystrip{border-top:1px solid var(--line-soft);padding-top:6px;gap:4px}
+.day{border-right:0;border-radius:10px;padding:8px 0 7px}
+.day.active{background:var(--cream);box-shadow:inset 0 0 0 1px var(--red)}
+.day.active b{color:var(--red)}
+.day.active span{color:var(--ink-2)}
+.timetable{border-radius:12px;border:1px solid var(--line);box-shadow:0 2px 10px rgba(23,20,17,.04)}
+.tg-course{border-radius:6px}
+.weekcell{border-radius:10px}
+.weekcell.on{background:var(--paper);border-color:var(--red);color:var(--red);
+  box-shadow:0 1px 4px rgba(23,20,17,.1)}
+.weekcell.on span{color:var(--red)}
+.weekcell.on.has::after{background:var(--red)}
+.weekcell.cur{border-color:var(--line)}
+
+/* 考试：柔角准考证与胶囊状态 */
+.exam{border-radius:12px;overflow:hidden;border:1px solid var(--line-soft);border-left:3px solid var(--red)}
+.exam .status{border-radius:999px;padding:3px 9px;font-size:9px}
+.examgroup summary b::after{border-radius:999px;padding:5px 12px}
+.examup{border-radius:10px;border:1px solid var(--line-soft);background:var(--paper-2);padding:0 10px;margin:10px 0 0}
+
+/* 成绩：柔角卡片与胶囊筛选项 */
+.gpahero{border-radius:12px;border:1px solid var(--line-soft)}
+.dist-bar{border-radius:999px;overflow:hidden}
+.dist-legend i{border-radius:50%}
+.grade-filter{
+  border-radius:999px;padding:7px 12px;background:var(--paper-2);border-color:var(--line-soft);
+  color:var(--ink-2);transition:background .15s,border-color .15s,color .15s
+}
+.grade-filter.on{
+  background:var(--paper);color:var(--red);border-color:var(--red);font-weight:600;
+  box-shadow:0 1px 3px rgba(23,20,17,.08)
+}
+.grade-filter.on i{color:var(--red)}
+
+/* 网费：柔角卡片与进度条 */
+.netcards{margin:4px 0 0;padding:0 16px;border-radius:12px;border:1px solid var(--line-soft)}
+.netplan{margin:0;padding:18px 2px 6px}
+.freebar,.ruler{border-radius:999px;overflow:hidden}
+.tierrow{border-radius:8px;padding:10px 8px}
+
+/* 校园卡与乐跑 */
+.cardhero{border-radius:14px;border:1px solid var(--line-soft)}
+.cardqr{border-radius:14px;border:1px solid var(--line-soft)}
+.cardbadge,.qrgate,.exportbadge{border-radius:999px}
+.exportbadge{padding:1px 6px}
+.runpanel{background:var(--paper-2);border:1px solid var(--line-soft);border-radius:14px;margin-top:8px}
+.runpanel-seal{border-radius:14px}
+
+/* 底部导航、弹层、登录与提示 */
+.tabbar{border-top:1px solid var(--line-soft)}
+.tab.active::before{border-radius:999px;width:20px;height:2.5px}
+.sheetmask{overscroll-behavior:contain;touch-action:none}
+.sheet{
+  border-radius:18px 18px 0 0;border-top:1px solid var(--line);
+  padding:20px 20px calc(20px + env(safe-area-inset-bottom));
+  overscroll-behavior:contain;touch-action:none
+}
+.exportlist,.diffsheet,.composesheet{overscroll-behavior:contain;touch-action:pan-y}
+.sheet::before{width:36px;height:4px;border-radius:999px;background:var(--line);margin:-6px auto 14px}
+.exportitem{border-radius:10px;border-left:0;margin:2px 0;padding:11px 10px}
+.exportitem.on{background:var(--cream);box-shadow:inset 2.5px 0 0 var(--red)}
+.exportlist{border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft)}
+.paypresets button{border-radius:10px;background:var(--paper-2);border-color:var(--line-soft)}
+.paypresets button.on{background:var(--paper);color:var(--red);border-color:var(--red);font-weight:600}
+.switch i{border-radius:999px}
+.switch i::after{border-radius:50%;top:2px;left:2px}
+.switch input:checked + i{background:var(--red);border-color:var(--red)}
+.loginbox{border-radius:16px}
+.composesheet .field input,.composesheet #composeBody,.passsaved{border-radius:10px;background:var(--paper-2);border-color:var(--line-soft)}
+.mailhead .textbtn{
+  border:1px solid var(--line-soft);border-radius:999px;background:var(--paper-2);
+  color:var(--ink-2);padding:6px 12px
+}
+.toast,.updatechip{border-radius:999px;padding:9px 16px}
+.updatechip{box-shadow:0 6px 20px rgba(23,20,17,.14)}
+
+@media (prefers-color-scheme: dark){
+  .mailbtn,.morebtn,.exportbtn,.termbtn,.navbtn,.btn-switch,.btn-ghost,.grade-filter{
+    background:var(--paper-2);border-color:var(--line);color:var(--ink)
+  }
+  .mailbtn .mtxt{color:var(--ink-2)}
+  .grade-filter.on,.weekcell.on,.paypresets button.on{
+    background:var(--cream);color:var(--red);border-color:var(--red)
+  }
+}
+
+/* ============================================================
+   其他页面体验精修：考试、成绩、网费、邮箱、空状态
+   ============================================================ */
+.panel::after{margin:24px auto 2px}
+.empty{border-radius:12px;border:1px dashed var(--line);background:var(--paper-2);padding:28px 14px}
+
+/* 考试卡片间距与空态 */
+.examgroup .examlist{gap:10px}
+.examnone{border-radius:10px;border:1px dashed var(--line);background:var(--paper-2);
+  padding:16px 12px;text-align:center;margin-bottom:4px}
+
+/* 成绩：原始分+绩点双行、考查/考试胶囊标签、更清晰进度条 */
+.grade{padding:14px 2px 12px;align-items:center}
+.scorebox{text-align:right;min-width:54px;flex-shrink:0}
+.scorebox .score{line-height:1.1;min-width:0}
+.score-gpa{display:block;font-size:9px;letter-spacing:.4px;color:var(--muted);margin-top:3px}
+.g-kind{display:inline-block;font-style:normal;font-size:8.5px;letter-spacing:.5px;
+  padding:1px 6px;border-radius:999px;margin-left:4px;vertical-align:1px;
+  border:1px solid var(--line-soft);background:var(--paper-2);color:var(--muted)}
+.g-kind.is-exam{color:var(--red);border-color:rgba(168,58,43,.28);background:var(--cream)}
+.grade .g-bar{height:2px;border-radius:999px;margin-top:8px}
+.grade .g-bar i{height:2px;border-radius:999px}
+
+/* 网费：对称余额卡 + 可折叠阶梯规则 */
+.netcard{padding:16px 12px 15px 4px}
+.netcard:last-child{padding:16px 4px 15px 16px}
+.netplan{padding:16px 2px 4px;border-bottom:0}
+.netpay{margin:12px 0 4px}
+.tierdetails{margin-top:14px;border:1px solid var(--line-soft);border-radius:12px;background:var(--paper-2);padding:0 12px}
+.tierdetails summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:11px 0;cursor:pointer;user-select:none;font-size:11px;color:var(--ink-2)}
+.tierdetails summary::-webkit-details-marker{display:none}
+.tierdetails summary span{font-family:var(--serif);font-size:12px;font-weight:600;letter-spacing:1px}
+.tierdetails summary b{font-weight:400;font-size:10px;color:var(--red);letter-spacing:.3px}
+.tierdetails summary b::after{content:" ▾";color:var(--muted)}
+.tierdetails[open] summary b::after{content:" ▴"}
+.tierdetails .tiertable{margin-top:2px}
+.tierdetails .plan-note{margin:10px 0 12px}
+
+/* 邮箱列表与正文卡片 */
+.mailitem{padding:13px 12px;margin:4px 0;border-radius:12px;border:1px solid transparent;border-bottom-color:var(--line-soft);
+  transition:background .15s}
+.mailitem:active{background:var(--cream)}
+.mailitem.unread{background:var(--paper-2);border-color:var(--line-soft);box-shadow:inset 3px 0 0 var(--red)}
+.mailitem.unread .subject::before{content:none}
+.mailpill{display:inline-block;font-style:normal;font-size:8.5px;padding:1px 6px;border-radius:999px;
+  border:1px solid var(--line-soft);background:var(--paper);color:var(--muted);margin-right:6px}
+.mailpill.is-unread{color:var(--red);border-color:var(--red);background:var(--cream)}
+.mailbody{background:var(--paper-2);border:1px solid var(--line-soft);border-radius:12px;
+  padding:16px 14px;font:13.5px/1.9 var(--sans);margin:14px 0}
+.mailattach{border-top:0;padding-top:4px}
+.mailattach-k{font-size:9.5px;letter-spacing:1px;color:var(--muted);margin-bottom:8px}
+.mailattach-tags{display:flex;flex-wrap:wrap;gap:6px}
+.mailattach-tags span{font-size:10.5px;color:var(--ink-2);background:var(--paper-2);
+  border:1px solid var(--line-soft);border-radius:999px;padding:4px 10px}

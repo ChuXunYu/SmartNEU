@@ -58,7 +58,7 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
 Write-Host "[4/4] Waiting for latest GitHub Actions run..."
 Start-Sleep -Seconds 3
 
-$runId = (gh run list --limit 1 --json databaseId -q '.[0].databaseId' 2>$null)
+$runId = (gh run list --branch $Branch --limit 1 --json databaseId -q '.[0].databaseId' 2>$null)
 if (-not $runId) {
     Write-Host "No workflow run found yet. Run 'gh run watch' manually."
     exit 0

@@ -70,6 +70,7 @@ public class Api {
     static final String JWXT_HOME = JWXT + "/jwapp/sys/homeapp/index.do";
     static final String JW = JWXT + "/jwapp/sys";
     static final String JW_CURRENT_USER = JW + "/homeapp/api/home/currentUser.do";
+    static final String JW_TERMS = JW + "/homeapp/api/home/kb/xnxq.do";
     static final String JW_TIMETABLE = JW + "/kbapp/api/wdkbcx/getMyScheduleDetail.do";
     static final String JW_EXAMS = JW + "/wdkwapp/api/wdks/queryMyExamArrangeMent.do";
     static final String JW_GRADES = JW + "/cjzhcxapp/modules/wdcj/cxwdcj.do";
@@ -97,9 +98,17 @@ public class Api {
     private boolean webvpn = false;
     private boolean webvpnAuthed = false;
     private String webvpnBase = "";
-    private JSONObject ttCache, termCache;
-    private long ttAt = 0, termAt = 0;
-    private String ttTerm = "";
+    private static final class CacheEntry<T> {
+        final T value;
+        final long at;
+        CacheEntry(T value, long at) { this.value = value; this.at = at; }
+    }
+
+    private final java.util.concurrent.ConcurrentHashMap<String, CacheEntry<JSONObject>> ttCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private JSONObject termCache;
+    private JSONArray termsCache;
+    private long termAt = 0, termsAt = 0;
     private JSONArray linksCache;
     private long linksAt = 0;
 
@@ -209,11 +218,11 @@ public class Api {
         mailBase = "";
         payAuthed = false;
         payAuthGeneration = -1;
-        ttCache = null;
+        ttCache.clear();
         termCache = null;
-        ttAt = 0;
+        termsCache = null;
         termAt = 0;
-        ttTerm = "";
+        termsAt = 0;
         linksCache = null;
         linksAt = 0;
     }
@@ -595,9 +604,13 @@ public class Api {
     }
 
     public JSONObject schedule(String start) throws Exception {
+        return schedule(start, null, 0);
+    }
+
+    public JSONObject schedule(String start, String term, int week) throws Exception {
         if (!ticket().isEmpty() && ensureJwxt()) {
             try {
-                return weekEvents(start);
+                return weekEvents(start, term, week);
             } catch (Exception ignored) {
                 // 回落到门户课表
             }
@@ -2079,8 +2092,147 @@ public class Api {
     }
 
     void invalidateJwxtCache() {
-        ttCache = null;
+        ttCache.clear();
         termCache = null;
+        termsCache = null;
+        termAt = 0;
+        termsAt = 0;
+    }
+
+    private static boolean isTermCode(String s) {
+        return s != null && s.matches("^\\d{4}-\\d{4}-\\d+$");
+    }
+
+    static String formatTermName(String code) {
+        if (!isTermCode(code)) return code == null ? "" : code;
+        String[] p = code.split("-");
+        String season;
+        switch (p[2]) {
+            case "1": season = "秋季"; break;
+            case "2": season = "春季"; break;
+            case "3": season = "夏季"; break;
+            default: season = "第" + p[2]; break;
+        }
+        return p[0] + "-" + p[1] + "学年" + season + "学期";
+    }
+
+    private static String shiftTermCode(String code, int delta) {
+        if (!isTermCode(code)) return "";
+        String[] p = code.split("-");
+        int y1 = Integer.parseInt(p[0]);
+        int y2 = Integer.parseInt(p[1]);
+        int n = Integer.parseInt(p[2]);
+        if (delta > 0) {
+            for (int i = 0; i < delta; i++) {
+                if (n == 1) { n = 2; }
+                else { y1++; y2++; n = 1; }
+            }
+        } else {
+            for (int i = 0; i < -delta; i++) {
+                if (n >= 3) { n = 2; }
+                else if (n == 2) { n = 1; }
+                else { y1--; y2--; n = 2; }
+            }
+        }
+        return y1 + "-" + y2 + "-" + n;
+    }
+
+    private void collectTermItems(Object node, Map<String, String> found, int depth) {
+        if (node == null || depth > 5) return;
+        if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                collectTermItems(arr.opt(i), found, depth + 1);
+            }
+            return;
+        }
+        if (node instanceof JSONObject) {
+            JSONObject o = (JSONObject) node;
+            String code = first(o, "itemCode", "XNXQDM", "xnxqdm", "DM", "code");
+            String name = first(o, "itemName", "XNXQMC", "xnxqmc", "MC", "name");
+            if (isTermCode(code)) {
+                if (name.isEmpty()) name = formatTermName(code);
+                if (!found.containsKey(code) || found.get(code).isEmpty()) found.put(code, name);
+                return;
+            }
+            for (String k : new String[]{"rows", "xnxq", "list", "data", "datas"}) {
+                if (o.has(k)) collectTermItems(o.opt(k), found, depth + 1);
+            }
+        }
+    }
+
+    JSONArray jwTerms() throws Exception {
+        return jwTerms(null);
+    }
+
+    JSONArray jwTerms(java.util.Collection<String> extraTerms) throws Exception {
+        JSONObject cur = currentTerm();
+        String curCode = str(cur, "term");
+        String curName = str(cur, "term_name");
+        if (curName.isEmpty() && !curCode.isEmpty()) curName = formatTermName(curCode);
+
+        boolean hasExtra = extraTerms != null && !extraTerms.isEmpty();
+        if (!hasExtra && termsCache != null && System.currentTimeMillis() - termsAt < 300000) {
+            return termsCache;
+        }
+
+        LinkedHashMap<String, String> map = new LinkedHashMap<>();
+        try {
+            JSONObject obj = jwPost(JW_TERMS, new JSONObject());
+            collectTermItems(obj.opt("datas"), map, 0);
+        } catch (Exception ignored) {
+            // xnxq.do 失败时兜底合成相邻学期
+        }
+
+        if (!curCode.isEmpty()) {
+            map.put(curCode, curName);
+        }
+        if (extraTerms != null) {
+            for (String c : extraTerms) {
+                if (isTermCode(c) && !map.containsKey(c)) {
+                    map.put(c, formatTermName(c));
+                }
+            }
+        }
+        if (isTermCode(curCode) && map.size() <= 1) {
+            String next = shiftTermCode(curCode, 1);
+            if (!next.isEmpty() && !map.containsKey(next)) map.put(next, formatTermName(next));
+            for (int i = 1; i <= 5; i++) {
+                String prev = shiftTermCode(curCode, -i);
+                if (!prev.isEmpty() && !map.containsKey(prev)) map.put(prev, formatTermName(prev));
+            }
+        }
+
+        List<String> codes = new ArrayList<>(map.keySet());
+        codes.sort((a, b) -> b.compareTo(a));
+        JSONArray out = new JSONArray();
+        for (String code : codes) {
+            JSONObject item = new JSONObject();
+            put(item, "code", code);
+            String name = map.get(code);
+            put(item, "name", (name == null || name.isEmpty()) ? formatTermName(code) : name);
+            put(item, "current", code.equals(curCode));
+            out.put(item);
+        }
+        if (!hasExtra) {
+            termsCache = out;
+            termsAt = System.currentTimeMillis();
+        }
+        return out;
+    }
+
+    private String resolveTermName(String code, JSONArray terms) {
+        if (code == null || code.isEmpty()) return "";
+        if (terms != null) {
+            for (int i = 0; i < terms.length(); i++) {
+                JSONObject t = terms.optJSONObject(i);
+                if (t != null && code.equals(str(t, "code"))) {
+                    String n = str(t, "name");
+                    if (!n.isEmpty()) return n;
+                }
+            }
+        }
+        return formatTermName(code);
     }
 
     JSONObject currentTerm() throws Exception {
@@ -2131,18 +2283,20 @@ public class Api {
     }
 
     JSONObject jwTimetable(String term) throws Exception {
-        if (ttCache != null && term.equals(ttTerm) && System.currentTimeMillis() - ttAt < 600000) {
-            return ttCache;
+        String key = (term == null || term.isEmpty()) ? str(currentTerm(), "term") : term;
+        CacheEntry<JSONObject> cached = ttCache.get(key);
+        if (cached != null && System.currentTimeMillis() - cached.at < 600000) {
+            return cached.value;
         }
         JSONObject data = new JSONObject();
-        data.put("XNXQDM", term);
+        data.put("XNXQDM", key);
         JSONObject obj = jwPost(JW_TIMETABLE, data);
         JSONObject datas = obj.optJSONObject("datas");
         JSONObject d = datas == null ? null : datas.optJSONObject("getMyScheduleDetail");
         JSONArray courses = new JSONArray();
         if (d != null) {
-            for (String key : new String[]{"arrangedList", "practiceList", "notArrangeList"}) {
-                JSONArray rows = d.optJSONArray(key);
+            for (String listKey : new String[]{"arrangedList", "practiceList", "notArrangeList"}) {
+                JSONArray rows = d.optJSONArray(listKey);
                 if (rows == null) continue;
                 for (int i = 0; i < rows.length(); i++) {
                     JSONObject r = rows.optJSONObject(i);
@@ -2165,7 +2319,7 @@ public class Api {
                     put(c, "teach_class_name", str(r, "teachClassName"));
                     put(c, "campus", str(r, "campusName"));
                     put(c, "tags", str(r, "tags"));
-                    put(c, "kind", key);
+                    put(c, "kind", listKey);
                     StringBuilder detail = new StringBuilder();
                     JSONArray cd = r.optJSONArray("cellDetail");
                     if (cd != null) {
@@ -2179,17 +2333,16 @@ public class Api {
                         }
                     }
                     put(c, "cell_detail", detail.toString());
-                    put(c, "arranged", "arrangedList".equals(key));
+                    put(c, "arranged", "arrangedList".equals(listKey));
                     courses.put(c);
                 }
             }
         }
         JSONObject out = new JSONObject();
-        put(out, "term", term);
+        put(out, "term", key);
+        put(out, "term_name", formatTermName(key));
         put(out, "courses", courses);
-        ttCache = out;
-        ttTerm = term;
-        ttAt = System.currentTimeMillis();
+        ttCache.put(key, new CacheEntry<>(out, System.currentTimeMillis()));
         return out;
     }
 
@@ -2229,14 +2382,70 @@ public class Api {
         return cal;
     }
 
+    private static int earliestWeek(JSONArray courses) {
+        int min = Integer.MAX_VALUE;
+        if (courses != null) {
+            for (int i = 0; i < courses.length(); i++) {
+                JSONObject c = courses.optJSONObject(i);
+                if (c == null || !c.optBoolean("arranged")) continue;
+                JSONArray ws = c.optJSONArray("weeks");
+                if (ws == null) continue;
+                for (int j = 0; j < ws.length(); j++) {
+                    int w = ws.optInt(j, 0);
+                    if (w > 0 && w < min) min = w;
+                }
+            }
+        }
+        return min == Integer.MAX_VALUE ? 1 : min;
+    }
+
     JSONObject weekEvents(String start) throws Exception {
-        JSONObject term = currentTerm();
-        int cur = term.optInt("week", 1);
-        Calendar first = sundayOf(null);
-        first.add(Calendar.DAY_OF_MONTH, -(cur - 1) * 7);
-        Calendar anchor = sundayOf(start);
-        JSONObject tt = jwTimetable(str(term, "term"));
+        return weekEvents(start, null, 0);
+    }
+
+    JSONObject weekEvents(String start, String requestedTerm, int requestedWeek) throws Exception {
+        JSONObject curTermObj = currentTerm();
+        String curTermCode = str(curTermObj, "term");
+        String curTermName = str(curTermObj, "term_name");
+        if (curTermName.isEmpty() && !curTermCode.isEmpty()) curTermName = formatTermName(curTermCode);
+        int curWeek = curTermObj.optInt("week", 1);
+        if (curWeek <= 0) curWeek = 1;
+
+        String targetTerm = (requestedTerm == null || requestedTerm.trim().isEmpty())
+                ? curTermCode : requestedTerm.trim();
+        boolean isCurrent = curTermCode.isEmpty() || targetTerm.equals(curTermCode);
+
+        JSONArray termsList;
+        try {
+            termsList = jwTerms();
+        } catch (Exception e) {
+            termsList = new JSONArray();
+        }
+        String targetTermName = isCurrent ? curTermName : resolveTermName(targetTerm, termsList);
+
+        JSONObject tt = jwTimetable(targetTerm);
         JSONArray courses = tt.optJSONArray("courses");
+
+        Calendar anchor;
+        int labelWeek;
+        Calendar first;
+        if (isCurrent) {
+            first = sundayOf(null);
+            first.add(Calendar.DAY_OF_MONTH, -(curWeek - 1) * 7);
+            anchor = sundayOf(start);
+            labelWeek = (int) ((anchor.getTimeInMillis() - first.getTimeInMillis()) / 86400000L / 7) + 1;
+            if (requestedWeek > 0) {
+                labelWeek = requestedWeek;
+                anchor = (Calendar) first.clone();
+                anchor.add(Calendar.DAY_OF_MONTH, (labelWeek - 1) * 7);
+            }
+        } else {
+            labelWeek = requestedWeek > 0 ? requestedWeek : earliestWeek(courses);
+            anchor = sundayOf(start);
+            first = (Calendar) anchor.clone();
+            first.add(Calendar.DAY_OF_MONTH, -(labelWeek - 1) * 7);
+        }
+
         List<JSONObject> evs = new ArrayList<>();
         if (courses != null) {
             for (int i = 0; i < 7; i++) {
@@ -2244,7 +2453,9 @@ public class Api {
                 d.add(Calendar.DAY_OF_MONTH, i);
                 int colDay = (i == 0) ? 7 : i; // 周日=7，周一=1 … 周六=6
                 Calendar dSun = sundayOf(fmtDate(d));
-                int weekNo = (int) ((dSun.getTimeInMillis() - first.getTimeInMillis()) / 86400000L / 7) + 1;
+                int weekNo = isCurrent && requestedWeek <= 0
+                        ? (int) ((dSun.getTimeInMillis() - first.getTimeInMillis()) / 86400000L / 7) + 1
+                        : labelWeek;
                 for (int j = 0; j < courses.length(); j++) {
                     JSONObject c = courses.optJSONObject(j);
                     if (c == null || !c.optBoolean("arranged")) continue;
@@ -2275,14 +2486,18 @@ public class Api {
         for (JSONObject e : evs) events.put(e);
         Calendar endCal = (Calendar) anchor.clone();
         endCal.add(Calendar.DAY_OF_MONTH, 6);
-        int labelWeek = (int) ((anchor.getTimeInMillis() - first.getTimeInMillis()) / 86400000L / 7) + 1;
         JSONObject out = new JSONObject();
         put(out, "start", fmtDate(anchor));
         put(out, "end", fmtDate(endCal));
         put(out, "week", labelWeek);
-        put(out, "current_week", cur);
+        put(out, "current_week", curWeek);
+        put(out, "term", targetTerm);
+        put(out, "term_name", targetTermName);
+        put(out, "current_term", curTermCode);
+        put(out, "is_current_term", isCurrent);
+        put(out, "terms", termsList);
         put(out, "events", events);
-        put(out, "courses", tt.optJSONArray("courses"));
+        put(out, "courses", courses == null ? new JSONArray() : courses);
         return out;
     }
 
@@ -2522,14 +2737,28 @@ public class Api {
     }
 
     public String scheduleFileName() {
+        return scheduleFileName(null);
+    }
+
+    public String scheduleFileName(String term) {
         JSONObject p = st.optJSONObject("profile");
         String base = (str(p, "name") + str(p, "xgh")).trim();
-        return base.isEmpty() ? "课表" : base;
+        if (base.isEmpty()) base = "课表";
+        if (term != null && !term.trim().isEmpty()) {
+            String safeTerm = term.trim().replaceAll("[^0-9A-Za-z_-]", "");
+            if (!safeTerm.isEmpty()) base = base + "-" + safeTerm;
+        }
+        return base;
     }
 
     public String timetableCsv() throws Exception {
-        JSONObject term = currentTerm();
-        JSONObject tt = jwTimetable(str(term, "term"));
+        return timetableCsv(null);
+    }
+
+    public String timetableCsv(String term) throws Exception {
+        String target = (term == null || term.trim().isEmpty())
+                ? str(currentTerm(), "term") : term.trim();
+        JSONObject tt = jwTimetable(target);
         JSONArray courses = tt.optJSONArray("courses");
         java.util.List<String[]> rows = new java.util.ArrayList<>();
         if (courses != null) {
@@ -2542,8 +2771,9 @@ public class Api {
                 if (day < 1 || day > 7 || begin < 1 || end < begin || end > 12) continue;
                 String courseName = str(c, "course").trim();
                 if (courseName.isEmpty()) continue;
+                String rawPlace = str(c, "place").replace("*", "").trim();
+                if ("停课".equals(rawPlace)) continue;
                 String place = cleanPlace(c);
-                if ("停课".equals(place)) continue;
                 String teacher = str(c, "teacher").trim();
                 if (teacher.isEmpty()) teacher = "暂未安排教师";
                 rows.add(new String[]{courseName, String.valueOf(day), String.valueOf(begin),
@@ -2670,6 +2900,63 @@ public class Api {
                 long ts = System.currentTimeMillis();
                 try { scheduleObj = schedule(null); } catch (Exception ignored) {}
                 tSchedule = System.currentTimeMillis() - ts;
+
+                // 顺带拉取最近的其他学期（最多 5 个），受独立超时保护不拖慢首页
+                if (scheduleObj != null) {
+                    JSONObject byTerm = new JSONObject();
+                    String curTermName = str(scheduleObj, "term_name");
+                    if (curTermName.isEmpty() && !termFinal.isEmpty()) curTermName = formatTermName(termFinal);
+                    JSONObject curEntry = new JSONObject();
+                    put(curEntry, "term", termFinal);
+                    put(curEntry, "term_name", curTermName);
+                    JSONArray curCourses = scheduleObj.optJSONArray("courses");
+                    put(curEntry, "courses", curCourses == null ? new JSONArray() : curCourses);
+                    if (!termFinal.isEmpty()) put(byTerm, termFinal, curEntry);
+
+                    java.util.LinkedHashSet<String> extraTerms = new java.util.LinkedHashSet<>();
+                    for (int i = 0; i < gradeItems.length(); i++) {
+                        JSONObject g = gradeItems.optJSONObject(i);
+                        if (g == null) continue;
+                        String gt = str(g, "term");
+                        if (isTermCode(gt)) extraTerms.add(gt);
+                    }
+                    JSONArray allTerms;
+                    try { allTerms = jwTerms(extraTerms); } catch (Exception e) { allTerms = new JSONArray(); }
+                    List<String> otherCodes = new ArrayList<>();
+                    for (int i = 0; i < allTerms.length() && otherCodes.size() < 5; i++) {
+                        JSONObject t = allTerms.optJSONObject(i);
+                        if (t == null) continue;
+                        String code = str(t, "code");
+                        if (!code.isEmpty() && !code.equals(termFinal)) otherCodes.add(code);
+                    }
+                    if (!otherCodes.isEmpty()) {
+                        ExecutorService extraPool = Executors.newFixedThreadPool(Math.min(3, otherCodes.size()));
+                        try {
+                            long extraDeadline = System.currentTimeMillis() + 8000;
+                            LinkedHashMap<String, Future<JSONObject>> futs = new LinkedHashMap<>();
+                            for (String code : otherCodes) {
+                                futs.put(code, extraPool.submit(() -> jwTimetable(code)));
+                            }
+                            for (Map.Entry<String, Future<JSONObject>> en : futs.entrySet()) {
+                                String code = en.getKey();
+                                try {
+                                    JSONObject termTt = en.getValue().get(remainMs(extraDeadline), TimeUnit.MILLISECONDS);
+                                    JSONArray cs = termTt == null ? null : termTt.optJSONArray("courses");
+                                    if (cs == null) cs = new JSONArray();
+                                    JSONObject entry = new JSONObject();
+                                    put(entry, "term", code);
+                                    put(entry, "term_name", resolveTermName(code, allTerms));
+                                    put(entry, "courses", cs);
+                                    put(byTerm, code, entry);
+                                } catch (Exception ignored) {}
+                            }
+                        } finally {
+                            extraPool.shutdownNow();
+                        }
+                    }
+                    put(scheduleObj, "terms", allTerms);
+                    put(scheduleObj, "by_term", byTerm);
+                }
                 put(jw, "status", "ok");
             } else {
                 put(jw, "status", "need_login");

@@ -74,6 +74,7 @@ final class SecretStore {
             String raw = prefs(ctx).getString(keyName, "");
             if (raw == null || raw.isEmpty()) return "";
             byte[] all = Base64.decode(raw, Base64.NO_WRAP);
+            if (all == null || all.length <= 12) return "";
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, all, 0, 12));
             return new String(c.doFinal(all, 12, all.length - 12), StandardCharsets.UTF_8);

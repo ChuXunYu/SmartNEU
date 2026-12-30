@@ -134,11 +134,15 @@ public class PaymentActivity extends Activity {
             @Override
             public void onReceivedTitle(WebView view, String title) {
                 super.onReceivedTitle(view, title);
-                android.util.Log.d("NeuPay", "title=" + title + " url=" + view.getUrl());
+                android.util.Log.d("NeuPay", "title=" + title + " url=" + safeUrl(view.getUrl()));
             }
 
             @Override
             public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                if (!isTrustedOrigin(origin)) {
+                    callback.invoke(origin, false, false);
+                    return;
+                }
                 if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                         || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                     callback.invoke(origin, true, false);
@@ -154,6 +158,11 @@ public class PaymentActivity extends Activity {
 
             @Override
             public void onPermissionRequest(PermissionRequest request) {
+                Uri originUri = request.getOrigin();
+                if (!isTrustedOrigin(originUri == null ? "" : originUri.toString())) {
+                    request.deny();
+                    return;
+                }
                 String[] resources = request.getResources();
                 boolean wantsVideo = false;
                 for (String r : resources) {
@@ -192,11 +201,42 @@ public class PaymentActivity extends Activity {
         if (url != null && !url.isEmpty()) web.loadUrl(url);
     }
 
+    private static String safeUrl(String url) {
+        if (url == null) return "";
+        int q = url.indexOf('?');
+        int h = url.indexOf('#');
+        int cut = q < 0 ? h : (h < 0 ? q : Math.min(q, h));
+        return cut >= 0 ? url.substring(0, cut) : url;
+    }
+
+    private static boolean isTrustedOrigin(String origin) {
+        if (origin == null || origin.isEmpty()) return false;
+        try {
+            Uri u = Uri.parse(origin);
+            String host = u.getHost();
+            if (host == null || host.isEmpty()) return false;
+            String lower = host.toLowerCase(java.util.Locale.US);
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(java.util.Locale.US);
+            if ("https".equals(scheme)) {
+                return lower.equals("neu.edu.cn") || lower.endsWith(".neu.edu.cn");
+            }
+            if ("http".equals(scheme)) {
+                return lower.equals("personal.neu.edu.cn") || lower.endsWith(".personal.neu.edu.cn")
+                        || lower.equals("ipgw.neu.edu.cn") || lower.endsWith(".ipgw.neu.edu.cn");
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private boolean handle(String url) {
         if (url == null) return true;
         if (url.startsWith("http://") || url.startsWith("https://")) return false;
         try {
             Intent i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+            i.setComponent(null);
+            i.setSelector(null);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Exception ignored) {}

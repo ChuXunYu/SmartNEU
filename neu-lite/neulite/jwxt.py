@@ -19,12 +19,78 @@ from .session import ApiSession, SessionExpired
 
 JW = config.JWXT_BASE + "/jwapp/sys"
 CURRENT_USER = JW + "/homeapp/api/home/currentUser.do"
+TERMS = JW + "/homeapp/api/home/kb/xnxq.do"
 TIMETABLE = JW + "/kbapp/api/wdkbcx/getMyScheduleDetail.do"
 EXAMS = JW + "/wdkwapp/api/wdks/queryMyExamArrangeMent.do"
 GRADES = JW + "/cjzhcxapp/modules/wdcj/cxwdcj.do"
 GPA_RANK = JW + "/cjzhcxapp/api/wdcj/queryPjxfjd.do"
 
 WS_RE = re.compile(r"(\d+)\s*-\s*(\d+)\s*周|(\d+)\s*周")
+TERM_CODE_RE = re.compile(r"^(\d{4})-(\d{4})-([1-3])$")
+TERM_SEASON = {"1": "秋季学期", "2": "春季学期", "3": "夏季学期"}
+
+
+def _term_name(code: str) -> str:
+    m = TERM_CODE_RE.match(str(code or "").strip())
+    if not m:
+        return str(code or "")
+    y1, y2, sem = m.groups()
+    return f"{y1}-{y2}学年{TERM_SEASON.get(sem, '')}"
+
+
+def _step_term(code: str, delta: int) -> str | None:
+    m = TERM_CODE_RE.match(str(code or "").strip())
+    if not m:
+        return None
+    y1, y2, sem = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    step = 1 if delta >= 0 else -1
+    for _ in range(abs(delta)):
+        if step > 0:
+            if sem == 1:
+                sem = 2
+            else:
+                y1 += 1
+                y2 += 1
+                sem = 1
+        else:
+            if sem == 3:
+                sem = 2
+            elif sem == 2:
+                sem = 1
+            else:
+                y1 -= 1
+                y2 -= 1
+                sem = 2
+    return f"{y1}-{y2}-{sem}"
+
+
+def _synthesize_terms(current_code: str, past: int = 5, future: int = 1) -> list[str]:
+    codes: list[str] = []
+    for d in range(future, 0, -1):
+        c = _step_term(current_code, d)
+        if c:
+            codes.append(c)
+    if current_code:
+        codes.append(current_code)
+    for d in range(1, past + 1):
+        c = _step_term(current_code, -d)
+        if c:
+            codes.append(c)
+    return sorted(set(codes), reverse=True)
+
+
+def _extract_term_rows(datas) -> list[dict]:
+    if isinstance(datas, list):
+        return [x for x in datas if isinstance(x, dict)]
+    if isinstance(datas, dict):
+        for key in ("rows", "xnxq", "list", "items"):
+            v = datas.get(key)
+            if isinstance(v, list) and all(isinstance(x, dict) for x in v):
+                return v
+        for v in datas.values():
+            if isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
+                return v
+    return []
 
 
 def parse_weeks(text: str) -> list[int]:
@@ -57,13 +123,16 @@ class Jwxt:
         self.webvpn_base = ""
         self._term_cache = None
         self._term_at = 0.0
-        self._tt_cache = None
-        self._tt_term = ""
-        self._tt_at = 0.0
+        self._terms_cache = None
+        self._terms_at = 0.0
+        self._official_term_codes: set[str] = set()
+        self._tt_cache: dict[str, tuple[float, dict]] = {}
 
     def invalidate(self):
         self._term_cache = None
-        self._tt_cache = None
+        self._terms_cache = None
+        self._official_term_codes = set()
+        self._tt_cache = {}
 
     # ---- 会话 ------------------------------------------------------------
     def ensure(self) -> bool:
@@ -162,14 +231,59 @@ class Jwxt:
         self._term_at = time.time()
         return out
 
+    def terms(self, extra_terms: list[str] | None = None) -> list[dict]:
+        """获取可用学期列表（降序，最新在前）；失败或不足时按当前学期合成相邻学期。"""
+        if not extra_terms and self._terms_cache is not None and time.time() - self._terms_at < 300:
+            return list(self._terms_cache)
+        cur = self.current_term()
+        cur_code = str(cur.get("term") or "").strip()
+        cur_name = str(cur.get("term_name") or "").strip() or _term_name(cur_code)
+        found: dict[str, str] = {}
+        official: set[str] = set()
+        if cur_code:
+            found[cur_code] = cur_name
+            official.add(cur_code)
+        try:
+            obj = self._post(TERMS)
+            for row in _extract_term_rows(obj.get("datas")):
+                code = str(row.get("itemCode") or row.get("XNXQDM")
+                           or row.get("DM") or row.get("code") or "").strip()
+                name = str(row.get("itemName") or row.get("XNXQMC")
+                           or row.get("MC") or row.get("name") or "").strip()
+                if not code:
+                    continue
+                official.add(code)
+                if name or code not in found:
+                    found[code] = name or _term_name(code)
+        except Exception:
+            pass
+        for raw in extra_terms or []:
+            code = str(raw or "").strip()
+            if TERM_CODE_RE.match(code) and code not in found:
+                found[code] = _term_name(code)
+        if len(found) <= 1 and cur_code:
+            for code in _synthesize_terms(cur_code, past=5, future=1):
+                found.setdefault(code, _term_name(code))
+        out = [
+            {"code": code, "name": found[code] or _term_name(code), "current": code == cur_code}
+            for code in sorted(found.keys(), reverse=True)
+        ]
+        self._official_term_codes.update(official)
+        if not extra_terms:
+            self._terms_cache = out
+            self._terms_at = time.time()
+        return list(out)
+
     # ---- 课表 ------------------------------------------------------------
-    def timetable(self, term: str | None = None) -> dict:
+    def timetable(self, term: str | None = None, term_name: str = "") -> dict:
         info = None
         if not term:
             info = self.current_term()
             term = info["term"]
-        if self._tt_cache is not None and self._tt_term == term and time.time() - self._tt_at < 600:
-            return self._tt_cache
+            term_name = term_name or info.get("term_name", "")
+        cached = self._tt_cache.get(term)
+        if cached is not None and time.time() - cached[0] < 600:
+            return cached[1]
         obj = self._post(TIMETABLE, {"XNXQDM": term})
         d = (obj.get("datas") or {}).get("getMyScheduleDetail") or {}
         courses = []
@@ -200,12 +314,34 @@ class Jwxt:
                     "arranged": key == "arrangedList",
                     "kind": key,
                 })
-        out = {"term": term, "term_name": (info or {}).get("term_name", ""),
-               "courses": courses}
-        self._tt_cache = out
-        self._tt_term = term
-        self._tt_at = time.time()
+        name = term_name or (info or {}).get("term_name", "") or _term_name(term)
+        out = {"term": term, "term_name": name, "courses": courses}
+        self._tt_cache[term] = (time.time(), out)
         return out
+
+    def multi_timetables(self, max_terms: int = 6,
+                         extra_terms: list[str] | None = None) -> tuple[list[dict], dict[str, dict]]:
+        """拉取当前学期及最近的其他学期课表，返回 (terms, by_term)。"""
+        all_terms = self.terms(extra_terms=extra_terms)
+        cur = self.current_term()
+        cur_code = str(cur.get("term") or "").strip()
+        by_term: dict[str, dict] = {}
+        # 确保当前学期先拉，其余按降序（最新在前）
+        cur_items = [t for t in all_terms if t["code"] == cur_code]
+        other_items = [t for t in all_terms if t["code"] != cur_code][:max(0, max_terms - len(cur_items))]
+        for t in cur_items + other_items:
+            code = t["code"]
+            try:
+                tt = self.timetable(code, t.get("name", ""))
+            except Exception:
+                continue
+            if code == cur_code or tt.get("courses") or code in self._official_term_codes:
+                by_term[code] = tt
+        visible_terms = [
+            t for t in all_terms
+            if t["code"] == cur_code or t["code"] in by_term or t["code"] in self._official_term_codes
+        ]
+        return visible_terms, by_term
 
     # ---- 周次（周日为一周第一天） ---------------------------------------
     @staticmethod
@@ -220,12 +356,49 @@ class Jwxt:
         first = this_sunday - dt.timedelta(days=(week - 1) * 7)
         return first, week
 
-    def week_events(self, start: dt.date | None = None) -> dict:
-        """以周日为第一天展示；周日也属于新的一周，不能归到前一个周一。"""
-        first_sunday, cur_week = self._term_first_sunday()
-        anchor = self._sunday_of(start or dt.date.today())
+    def week_events(self, start: dt.date | None = None, term: str | None = None,
+                    week: int | None = None) -> dict:
+        """以周日为第一天展示；支持指定学期与周次，周日属于新的一周。"""
+        cur = self.current_term()
+        cur_term = str(cur.get("term") or "").strip()
+        cur_week = cur.get("week") or 1
+        target_term = (term or cur_term).strip()
+        is_current = (target_term == cur_term)
+        cached_terms = getattr(self, "_terms_cache", None)
+        if cached_terms is not None:
+            terms_list = list(cached_terms)
+        else:
+            try:
+                terms_list = self.terms()
+            except Exception:
+                terms_list = ([{"code": cur_term, "name": cur.get("term_name", "") or _term_name(cur_term),
+                                "current": True}] if cur_term else [])
+        matched = next((t for t in terms_list if t.get("code") == target_term), None)
+        target_name = ((matched or {}).get("name")
+                       or (cur.get("term_name", "") if is_current else "")
+                       or _term_name(target_term))
+        data = self.timetable() if (is_current and not term) else self.timetable(target_term, target_name)
+        target_name = data.get("term_name") or target_name
+        if is_current:
+            first_sunday = self._sunday_of(dt.date.today()) - dt.timedelta(days=(cur_week - 1) * 7)
+            if week is not None and int(week) > 0:
+                label_week = int(week)
+                anchor = first_sunday + dt.timedelta(days=(label_week - 1) * 7)
+            else:
+                anchor = self._sunday_of(start or dt.date.today())
+                label_week = ((anchor - first_sunday).days // 7) + 1
+        else:
+            all_weeks = [
+                w for c in data["courses"]
+                if c.get("arranged")
+                for w in (c.get("weeks") or [])
+                if isinstance(w, int) and w > 0
+            ]
+            default_week = min(all_weeks) if all_weeks else 1
+            label_week = int(week) if (week is not None and int(week) > 0) else default_week
+            anchor = self._sunday_of(dt.date.today())
+            first_sunday = anchor - dt.timedelta(days=(label_week - 1) * 7)
         days = [anchor + dt.timedelta(days=i) for i in range(7)]  # 周日..周六
-        data = self.timetable()
         events = []
         for idx, d in enumerate(days):
             col_day = 7 if idx == 0 else idx      # 周日=7，周一=1 … 周六=6
@@ -248,10 +421,19 @@ class Jwxt:
                     "color": c["color"],
                 })
         events.sort(key=lambda e: (e["start"], e["title"]))
-        label_week = ((anchor - first_sunday).days // 7) + 1
-        return {"start": anchor.isoformat(), "end": (anchor + dt.timedelta(days=6)).isoformat(),
-                "week": label_week, "current_week": cur_week, "events": events,
-                "courses": data["courses"]}
+        return {
+            "start": anchor.isoformat(),
+            "end": (anchor + dt.timedelta(days=6)).isoformat(),
+            "week": label_week,
+            "current_week": cur_week,
+            "term": target_term,
+            "term_name": target_name,
+            "current_term": cur_term,
+            "is_current_term": is_current,
+            "terms": terms_list,
+            "events": events,
+            "courses": data["courses"],
+        }
 
     # ---- 考试 ------------------------------------------------------------
     def exams(self) -> list[dict]:

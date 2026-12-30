@@ -19,9 +19,21 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - name: Verify Web UI sync before release
         shell: pwsh
         run: python scripts/check_web_sync.py
+      - name: Run JS diff tests
+        shell: pwsh
+        run: node neu-lite/tests/diff.test.js
+      - name: Check Python syntax
+        shell: pwsh
+        run: python -m compileall -q neu-lite/neulite neu-lite/tests neu-lite/run.py
       - name: Build signed release APK
         shell: pwsh
         env:

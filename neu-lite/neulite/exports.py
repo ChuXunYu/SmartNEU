@@ -112,9 +112,10 @@ def timetable_csv(courses: list[dict], term_name: str = "") -> bytes:
             continue
         if not c.get("arranged") or not (1 <= day <= 7) or not (1 <= begin <= end <= 12):
             continue
-        place = _clean_place(c)
-        if place == "停课":
+        raw_place = str(c.get("place") or "").replace("*", "").strip()
+        if raw_place == "停课":
             continue
+        place = _clean_place(c)
         course_name = str(c.get("course") or "").strip()
         if not course_name:
             continue

@@ -80,5 +80,7 @@ def export_bytes(st: State) -> bytes:
 def import_bytes(blob: bytes) -> State:
     raw = json.loads(blob.decode("utf-8"))
     st = State(**{k: v for k, v in raw.items() if k in State.__dataclass_fields__})
+    if st.remember:
+        st.remember.pop("password", None)
     st.ensure_imei()
     return st
